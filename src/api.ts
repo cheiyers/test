@@ -1,28 +1,23 @@
+export type Capabilities = {
+  chat: boolean;
+  image: boolean;
+  video: boolean;
+  bananaReady: boolean;
+  jimengReady: boolean;
+};
+
 export type SetupStatus = {
   configured: boolean;
   bananaReady: boolean;
   jimengReady: boolean;
+  capabilities: Capabilities;
   bananaBaseUrl: string;
   bananaApiKey: string;
   jimengAccessKey: string;
   jimengSecretKey: string;
+  chatModel: string;
   imageModel: string;
   videoModel: string;
-};
-
-export type Scene = {
-  id: string;
-  index: number;
-  title: string;
-  beat: string;
-  imagePrompt: string;
-  videoPrompt: string;
-  status: string;
-  imageUrl?: string;
-  videoUrl?: string;
-  taskId?: string;
-  videoStatus?: string;
-  progress?: number;
 };
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -32,7 +27,11 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   });
   const json = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(json.error || `请求失败 (${response.status})`);
+    const err = new Error(json.error || `请求失败 (${response.status})`) as Error & {
+      code?: string;
+    };
+    err.code = json.code;
+    throw err;
   }
   return json as T;
 }
@@ -42,48 +41,58 @@ export function fetchSetup() {
 }
 
 export function saveSetup(body: Record<string, string>) {
-  return request<{ ok: boolean; configured: boolean; bananaReady: boolean; jimengReady: boolean }>(
-    "/api/setup",
-    { method: "POST", body: JSON.stringify(body) },
-  );
+  return request<{
+    ok: boolean;
+    configured: boolean;
+    bananaReady: boolean;
+    jimengReady: boolean;
+    capabilities: Capabilities;
+  }>("/api/setup", { method: "POST", body: JSON.stringify(body) });
 }
 
-export function createStoryboard(idea: string, sceneCount: number, aspectRatio: string) {
-  return request<{ scenes: Scene[] }>("/api/pipeline/storyboard", {
+export function runAnalyze(idea: string) {
+  return request<{ output: string }>("/api/module/analyze", {
     method: "POST",
-    body: JSON.stringify({ idea, sceneCount, aspectRatio }),
+    body: JSON.stringify({ idea }),
   });
 }
 
-export function generateSceneImage(payload: {
-  prompt: string;
-  aspectRatio: string;
-  referenceImage?: string;
-}) {
-  return request<{ imageUrl: string }>("/api/pipeline/image", {
+export function runPlan(idea: string, analysis: string) {
+  return request<{ output: string }>("/api/module/plan", {
     method: "POST",
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ idea, analysis }),
   });
 }
 
-export function submitVideo(payload: {
+export function runAssets(prompt: string, aspectRatio: string) {
+  return request<{ imageUrl: string }>("/api/module/assets", {
+    method: "POST",
+    body: JSON.stringify({ prompt, aspectRatio }),
+  });
+}
+
+export function runPrompt(idea: string, analysis: string, plan: string) {
+  return request<{ output: string }>("/api/module/prompt", {
+    method: "POST",
+    body: JSON.stringify({ idea, analysis, plan }),
+  });
+}
+
+export function runGenerate(payload: {
   prompt: string;
   provider: "banana" | "jimeng";
   aspectRatio: string;
   duration: number;
   referenceImage?: string;
-  referenceImageUrl?: string;
 }) {
-  return request<{ taskId: string; status: string; progress?: number }>("/api/pipeline/video", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+  return request<{ taskId: string; status: string; progress?: number; provider: string }>(
+    "/api/module/generate",
+    { method: "POST", body: JSON.stringify(payload) },
+  );
 }
 
-export function pollVideo(taskId: string, provider: "banana" | "jimeng") {
-  return request<{
-    status: string;
-    progress?: number;
-    videoUrl?: string;
-  }>(`/api/pipeline/video/${encodeURIComponent(taskId)}?provider=${provider}`);
+export function pollGenerate(taskId: string, provider: "banana" | "jimeng") {
+  return request<{ status: string; progress?: number; videoUrl?: string }>(
+    `/api/module/generate/${encodeURIComponent(taskId)}?provider=${provider}`,
+  );
 }

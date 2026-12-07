@@ -1,10 +1,12 @@
-# 成片台 · AI 视频一条龙
+# Production Desk · IDEA BUILDER
 
-把 **147AI / Nano Banana** 出图与 **Seedance / 即梦** 出视频接到同一网页流水线：
+仿「实拍 × AI 工作台」的暗黑流水线：在一个页面串联
 
-构思脚本 → 自动分镜 → 批量出图 → 图生视频 → 成片预览下载
+**ANALYZE → PLAN → ASSETS → PROMPT → GENERATE**
 
-## 本地启动
+每个模块配置好对应 API 后，可直接调用；上游输出会自动带到下游。
+
+## 启动
 
 ```bash
 npm install
@@ -14,27 +16,21 @@ npm run dev
 - 前端：http://127.0.0.1:5173
 - API：http://127.0.0.1:8787
 
-生产构建：
+## 首次连接
 
-```bash
-npm run build
-npm start
-```
+点击「▶ 连接 147AI API 令牌」或「工具设置」：
 
-## 首次配置
+1. 填写 `147AI` 的 `sk-...`（对话 / 出图 / Seedance 视频）
+2. 可选填写即梦 / 火山 `AK/SK`（GENERATE 切官方通道）
 
-打开页面后点「首次配置」：
+密钥保存在 `.data/config.json`（已 gitignore）。
 
-1. 填写 `147AI / Banana API Key`（`sk-...`），Base URL 默认 `https://api.147ai.cn`
-2. （可选）填写火山引擎即梦 `AK/SK`，供后期切换官方视频通道
-3. 保存后密钥写在本地 `.data/config.json`（已 gitignore）
+## 模块与能力
 
-## 能力说明
-
-| 步骤 | 实现 |
-|------|------|
-| 分镜 | 本地按主题拆镜头与提示词 |
-| 出图 | 147AI Gemini / OpenAI 兼容图片接口 |
-| 出视频 | 默认 147AI `Seedance`；可选即梦异步任务接口（预留） |
-
-密钥只保存在服务端配置文件，浏览器不长期存明文。
+| 模块 | 作用 | API |
+|------|------|-----|
+| ANALYZE | 画面 / 风险分析 | 147AI Chat |
+| PLAN | 沟通与落地计划 | 147AI Chat |
+| ASSETS | 参考静帧出图 | 147AI Image |
+| PROMPT | 成片提示词 | 147AI Chat |
+| GENERATE | 图生 / 文生视频 | 147AI Seedance 或即梦 |

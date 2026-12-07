@@ -11,6 +11,7 @@ const DEFAULTS = {
   bananaApiKey: "",
   jimengAccessKey: "",
   jimengSecretKey: "",
+  chatModel: "gpt-4o-mini",
   imageModel: "gemini-2.5-flash-image-preview",
   videoModel: "Seedance-2.0-fast-480p",
 };
@@ -42,7 +43,6 @@ export function saveConfig(partial = {}) {
   for (const key of Object.keys(DEFAULTS)) {
     if (partial[key] === undefined || partial[key] === null) continue;
     const value = String(partial[key]).trim();
-    // Keep existing secret when UI sends masked placeholder
     if (
       (key === "bananaApiKey" ||
         key === "jimengAccessKey" ||
@@ -70,4 +70,16 @@ export function maskSecret(value = "") {
   if (!value) return "";
   if (value.length <= 8) return "••••••••";
   return `${value.slice(0, 4)}${"•".repeat(Math.min(value.length - 8, 16))}${value.slice(-4)}`;
+}
+
+export function capabilityStatus(config = getConfig()) {
+  const banana = hasBananaKey(config);
+  const jimeng = hasJimengKeys(config);
+  return {
+    chat: banana,
+    image: banana,
+    video: banana || jimeng,
+    bananaReady: banana,
+    jimengReady: jimeng,
+  };
 }

@@ -1,70 +1,120 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  Scene,
   SetupStatus,
-  createStoryboard,
   fetchSetup,
-  generateSceneImage,
-  pollVideo,
+  pollGenerate,
+  runAnalyze,
+  runAssets,
+  runGenerate,
+  runPlan,
+  runPrompt,
   saveSetup,
-  submitVideo,
 } from "./api";
 import { SetupModal } from "./SetupModal";
 
-type View = "landing" | "studio";
-type Step = 1 | 2 | 3 | 4;
+type ModuleId = "analyze" | "plan" | "assets" | "prompt" | "generate";
+
+type Shot = {
+  id: string;
+  name: string;
+  idea: string;
+  analyze: string;
+  plan: string;
+  assetPrompt: string;
+  assetImage?: string;
+  promptText: string;
+  videoPrompt: string;
+  videoUrl?: string;
+  taskId?: string;
+  progress?: number;
+  done: Partial<Record<ModuleId, boolean>>;
+};
+
+const MODULES: Array<{
+  id: ModuleId;
+  en: string;
+  zh: string;
+  desc: string;
+  need: "chat" | "image" | "video";
+}> = [
+  { id: "analyze", en: "ANALYZE", zh: "画面分析", desc: "素材判断 / 风险", need: "chat" },
+  { id: "plan", en: "PLAN", zh: "沟通方案", desc: "可行方案 / 备选", need: "chat" },
+  { id: "assets", en: "ASSETS", zh: "参考 / 资产", desc: "静帧 / 特效参考", need: "image" },
+  { id: "prompt", en: "PROMPT", zh: "Skill 提示词", desc: "成片提示 / 参数", need: "chat" },
+  { id: "generate", en: "GENERATE", zh: "平台生成", desc: "提交生成 / 回收", need: "video" },
+];
 
 const DEFAULT_SETUP: SetupStatus = {
   configured: false,
   bananaReady: false,
   jimengReady: false,
+  capabilities: { chat: false, image: false, video: false, bananaReady: false, jimengReady: false },
   bananaBaseUrl: "https://api.147ai.cn",
   bananaApiKey: "",
   jimengAccessKey: "",
   jimengSecretKey: "",
+  chatModel: "gpt-4o-mini",
   imageModel: "gemini-2.5-flash-image-preview",
   videoModel: "Seedance-2.0-fast-480p",
 };
 
+function createShot(index: number): Shot {
+  return {
+    id: `shot-${Date.now()}-${index}`,
+    name: index === 1 ? "第一镜" : `镜头 ${index}`,
+    idea: "雨夜霓虹巷口，一名穿风衣的侦探循着脚步声向前走，电影感",
+    analyze: "",
+    plan: "",
+    assetPrompt: "",
+    promptText: "",
+    videoPrompt: "",
+    done: {},
+  };
+}
+
 export default function App() {
-  const [view, setView] = useState<View>("landing");
   const [setup, setSetup] = useState<SetupStatus>(DEFAULT_SETUP);
   const [showSetup, setShowSetup] = useState(false);
-  const [toast, setToast] = useState("");
-  const [step, setStep] = useState<Step>(1);
-  const [idea, setIdea] = useState("雨夜霓虹巷口，一名穿风衣的侦探循着脚步声向前走，电影感");
-  const [sceneCount, setSceneCount] = useState(3);
+  const [active, setActive] = useState<ModuleId>("plan");
+  const [shots, setShotList] = useState<Shot[]>([createShot(1)]);
+  const [shotIndex, setShotIndex] = useState(0);
   const [aspectRatio, setAspectRatio] = useState("16:9");
   const [duration, setDuration] = useState(5);
   const [provider, setProvider] = useState<"banana" | "jimeng">("banana");
-  const [scenes, setScenes] = useState<Scene[]>([]);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [toast, setToast] = useState("");
+  const [draft, setDraft] = useState("直接生成一条雨夜街道");
+  const [showLogs, setShowLogs] = useState(false);
+
+  const shot = shots[shotIndex];
 
   useEffect(() => {
     fetchSetup()
-      .then((status) => {
-        setSetup(status);
-        if (!status.configured) {
-          // First visit: keep landing, but mark that setup is needed
-        }
-      })
-      .catch(() => {
-        /* server may still be booting */
-      });
+      .then(setSetup)
+      .catch(() => undefined);
   }, []);
 
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(""), 3200);
-    return () => window.clearTimeout(timer);
+    const t = window.setTimeout(() => setToast(""), 2800);
+    return () => window.clearTimeout(t);
   }, [toast]);
 
-  const readyLabel = useMemo(() => {
-    if (setup.bananaReady && setup.jimengReady) return "147AI + 即梦已就绪";
-    if (setup.bananaReady) return "147AI 已就绪 · 即梦待配置";
-    return "首次使用请先配置密钥";
-  }, [setup]);
+  const recordedCount = useMemo(
+    () => shots.reduce((sum, s) => sum + Object.values(s.done).filter(Boolean).length, 0),
+    [shots],
+  );
+
+  function updateShot(patch: Partial<Shot>) {
+    setShotList((prev) => prev.map((s, i) => (i === shotIndex ? { ...s, ...patch } : s)));
+  }
+
+  function markDone(id: ModuleId) {
+    setShotList((prev) =>
+      prev.map((s, i) => (i === shotIndex ? { ...s, done: { ...s.done, [id]: true } } : s)),
+    );
+  }
 
   async function refreshSetup() {
     const status = await fetchSetup();
@@ -74,344 +124,392 @@ export default function App() {
 
   async function handleSaveSetup(values: Record<string, string>) {
     await saveSetup(values);
-    const status = await refreshSetup();
+    await refreshSetup();
     setShowSetup(false);
-    setToast(status.bananaReady ? "配置已保存，可以开始创作" : "已保存，仍需填写有效的 147AI Key");
+    setToast("API 已连接，模块可直接调用");
   }
 
-  function ensureReady() {
-    if (!setup.bananaReady && provider === "banana") {
+  function ensureCap(need: "chat" | "image" | "video") {
+    const caps = setup.capabilities || DEFAULT_SETUP.capabilities;
+    const ok =
+      need === "chat" ? caps.chat : need === "image" ? caps.image : caps.video || setup.jimengReady;
+    if (!ok) {
       setShowSetup(true);
-      setError("第一次使用需要先填写 147AI / Banana API Key");
-      return false;
-    }
-    if (provider === "jimeng" && !setup.jimengReady) {
-      setShowSetup(true);
-      setError("使用即梦通道前，请先填写火山引擎 AK/SK");
+      setError("请先连接对应 API 令牌后再运行此模块");
       return false;
     }
     return true;
   }
 
-  async function handleBuildStoryboard() {
+  async function runActiveModule() {
+    if (!shot) return;
+    const mod = MODULES.find((m) => m.id === active)!;
     setError("");
-    setBusy("正在拆分分镜…");
-    try {
-      const { scenes: next } = await createStoryboard(idea, sceneCount, aspectRatio);
-      setScenes(next);
-      setStep(2);
-      setToast(`已生成 ${next.length} 个镜头`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "分镜失败");
-    } finally {
-      setBusy("");
-    }
-  }
+    if (!ensureCap(mod.need)) return;
 
-  async function handleGenerateImages() {
-    if (!ensureReady()) return;
-    setError("");
-    setBusy("正在批量出图…");
     try {
-      const next = [...scenes];
-      for (let i = 0; i < next.length; i += 1) {
-        setBusy(`正在出图 ${i + 1}/${next.length}…`);
-        const result = await generateSceneImage({
-          prompt: next[i].imagePrompt,
-          aspectRatio,
-        });
-        next[i] = {
-          ...next[i],
-          imageUrl: result.imageUrl,
-          status: "imaged",
-        };
-        setScenes([...next]);
-      }
-      setStep(3);
-      setToast("分镜图已全部生成");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "出图失败");
-    } finally {
-      setBusy("");
-    }
-  }
-
-  async function waitForVideo(taskId: string, onProgress: (p: number, status: string) => void) {
-    for (let attempt = 0; attempt < 90; attempt += 1) {
-      const result = await pollVideo(taskId, provider);
-      onProgress(result.progress || 0, result.status);
-      if (["completed", "succeeded"].includes(result.status) && result.videoUrl) {
-        return result.videoUrl;
-      }
-      if (["failed", "cancelled"].includes(result.status)) {
-        throw new Error(`视频生成失败：${result.status}`);
-      }
-      await sleep(4000);
-    }
-    throw new Error("视频生成超时，请稍后在任务中重试");
-  }
-
-  async function handleGenerateVideos() {
-    if (!ensureReady()) return;
-    setError("");
-    setBusy("正在提交视频任务…");
-    try {
-      const next = [...scenes];
-      for (let i = 0; i < next.length; i += 1) {
-        if (!next[i].imageUrl) {
-          throw new Error(`镜头 ${i + 1} 还没有图片，请先完成出图`);
-        }
-        setBusy(`提交视频 ${i + 1}/${next.length}…`);
-        const created = await submitVideo({
-          prompt: next[i].videoPrompt,
+      if (active === "analyze") {
+        setBusy("ANALYZE 分析中…");
+        const idea = draft.trim() || shot.idea;
+        const { output } = await runAnalyze(idea);
+        updateShot({ idea, analyze: output });
+        markDone("analyze");
+        setToast("ANALYZE 完成，可进入 PLAN");
+        setActive("plan");
+      } else if (active === "plan") {
+        setBusy("PLAN 生成方案中…");
+        const idea = draft.trim() || shot.idea;
+        const { output } = await runPlan(idea, shot.analyze);
+        updateShot({ idea, plan: output });
+        markDone("plan");
+        setToast("PLAN 完成，可进入 ASSETS");
+        setActive("assets");
+      } else if (active === "assets") {
+        setBusy("ASSETS 出图中…");
+        const prompt =
+          draft.trim() ||
+          shot.assetPrompt ||
+          `${shot.idea}，电影静帧，高细节，适合图生视频`;
+        const { imageUrl } = await runAssets(prompt, aspectRatio);
+        updateShot({ assetPrompt: prompt, assetImage: imageUrl });
+        markDone("assets");
+        setToast("ASSETS 完成，可进入 PROMPT");
+        setActive("prompt");
+      } else if (active === "prompt") {
+        setBusy("PROMPT 优化中…");
+        const idea = draft.trim() || shot.idea;
+        const { output } = await runPrompt(idea, shot.analyze, shot.plan);
+        const videoLine =
+          output
+            .split("\n")
+            .find((l) => /VIDEO|视频/i.test(l))
+            ?.replace(/^[^:：]*[:：]\s*/, "") || output;
+        updateShot({ promptText: output, videoPrompt: videoLine });
+        markDone("prompt");
+        setToast("PROMPT 完成，可进入 GENERATE");
+        setActive("generate");
+      } else if (active === "generate") {
+        setBusy("GENERATE 提交中…");
+        const prompt = draft.trim() || shot.videoPrompt || shot.promptText || shot.idea;
+        const created = await runGenerate({
+          prompt,
           provider,
           aspectRatio,
           duration,
-          referenceImage: next[i].imageUrl,
+          referenceImage: shot.assetImage,
         });
-        next[i] = {
-          ...next[i],
-          taskId: created.taskId,
-          videoStatus: created.status,
-          progress: created.progress || 0,
-          status: "rendering",
-        };
-        setScenes([...next]);
-
-        setBusy(`渲染视频 ${i + 1}/${next.length}…`);
-        const videoUrl = await waitForVideo(created.taskId, (progress, status) => {
-          next[i] = { ...next[i], progress, videoStatus: status };
-          setScenes([...next]);
-        });
-        next[i] = {
-          ...next[i],
-          videoUrl,
-          progress: 100,
-          videoStatus: "completed",
-          status: "done",
-        };
-        setScenes([...next]);
+        updateShot({ videoPrompt: prompt, taskId: created.taskId, progress: 5 });
+        setBusy("GENERATE 渲染中…");
+        let videoUrl = "";
+        for (let i = 0; i < 90; i += 1) {
+          const status = await pollGenerate(created.taskId, provider);
+          updateShot({ progress: status.progress || Math.min(95, 10 + i * 2) });
+          if (["completed", "succeeded"].includes(status.status) && status.videoUrl) {
+            videoUrl = status.videoUrl;
+            break;
+          }
+          if (["failed", "cancelled"].includes(status.status)) {
+            throw new Error(`生成失败：${status.status}`);
+          }
+          await sleep(4000);
+        }
+        if (!videoUrl) throw new Error("生成超时，请稍后重试");
+        updateShot({ videoUrl, progress: 100 });
+        markDone("generate");
+        setToast("GENERATE 完成，可预览成片");
       }
-      setStep(4);
-      setToast("成片已生成，可直接预览下载");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "视频生成失败");
+      const code = (err as { code?: string })?.code;
+      if (code === "SETUP_REQUIRED" || code === "JIMENG_SETUP_REQUIRED") {
+        setShowSetup(true);
+      }
+      setError(err instanceof Error ? err.message : "模块执行失败");
     } finally {
       setBusy("");
     }
   }
 
+  const activeMeta = MODULES.find((m) => m.id === active)!;
+  const caps = setup.capabilities || DEFAULT_SETUP.capabilities;
+
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <a className="brand" href="#top" onClick={() => setView("landing")}>
-          <span className="brand-mark">成片台</span>
-          <span className="brand-sub">AI Video Pipeline</span>
-        </a>
-        <div className="top-actions">
-          <span className={`status-pill ${setup.bananaReady ? "" : "warn"}`}>{readyLabel}</span>
-          <button className="btn btn-ghost" type="button" onClick={() => setShowSetup(true)}>
-            首次配置
+    <div className="desk">
+      <header className="desk-top">
+        <div className="desk-brand">
+          <div className="desk-brand-zh">实拍 × AI 工作台</div>
+          <div className="desk-brand-en">PRODUCTION DESK</div>
+        </div>
+        <h1 className="desk-title">IDEA BUILDER</h1>
+        <div className="desk-nav">
+          <button className="nav-btn active" type="button">
+            操作台
           </button>
-          {view === "landing" ? (
-            <button
-              className="btn btn-primary"
-              type="button"
-              onClick={() => setView("studio")}
-            >
-              开始创作
-            </button>
-          ) : (
-            <button className="btn btn-teal" type="button" onClick={() => setView("landing")}>
-              回首页
-            </button>
-          )}
+          <button className="nav-btn" type="button" onClick={() => setShowSetup(true)}>
+            工具设置
+          </button>
+          <button className="nav-btn" type="button" onClick={() => setShowLogs((v) => !v)}>
+            输出记录
+          </button>
         </div>
       </header>
 
-      {view === "landing" ? (
-        <section className="hero" id="top">
-          <div className="hero-stage" aria-hidden="true" />
-          <div className="hero-content">
-            <p className="hero-brand">成片台</p>
-            <h1 className="hero-title">一条龙完成 AI 视频创作</h1>
-            <p className="hero-copy">
-              把 147AI 出图与即梦/Seedance 出视频接到同一条流水线：写想法、拆分镜、出图、出片。
-            </p>
-            <div className="hero-cta">
+      <div className="shot-bar">
+        <label>
+          当前镜头
+          <select value={shotIndex} onChange={(e) => setShotIndex(Number(e.target.value))}>
+            {shots.map((s, i) => (
+              <option key={s.id} value={i}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          className="btn btn-ghost"
+          type="button"
+          onClick={() => {
+            setShotList((prev) => [...prev, createShot(prev.length + 1)]);
+            setShotIndex(shots.length);
+            setToast("已新建镜头");
+          }}
+        >
+          + 新建镜头
+        </button>
+        <span className="shot-count">
+          {recordedCount}/{shots.length * MODULES.length} 模块已记录
+        </span>
+      </div>
+
+      <section className="pipeline" aria-label="模块流水线">
+        <svg className="pipeline-trail" viewBox="0 0 1200 180" preserveAspectRatio="none" aria-hidden="true">
+          <path
+            className="trail-path"
+            d="M40 120 C 160 40, 280 160, 400 90 S 640 30, 760 110 S 980 170, 1160 70"
+          />
+        </svg>
+        <div className="module-row">
+          {MODULES.map((mod) => {
+            const isActive = active === mod.id;
+            const done = Boolean(shot?.done[mod.id]);
+            const ready =
+              mod.need === "chat"
+                ? caps.chat
+                : mod.need === "image"
+                  ? caps.image
+                  : caps.video || setup.jimengReady;
+            return (
               <button
-                className="btn btn-primary"
+                key={mod.id}
                 type="button"
-                onClick={() => setView("studio")}
+                className={`module-card ${isActive ? "active" : ""} ${done ? "done" : ""}`}
+                onClick={() => {
+                  setActive(mod.id);
+                  setError("");
+                  if (mod.id === "analyze") setDraft(shot.idea);
+                  if (mod.id === "plan") setDraft(shot.idea);
+                  if (mod.id === "assets") setDraft(shot.assetPrompt || shot.idea);
+                  if (mod.id === "prompt") setDraft(shot.idea);
+                  if (mod.id === "generate") setDraft(shot.videoPrompt || shot.promptText || shot.idea);
+                }}
               >
-                进入创作台
+                <div className="module-icon" data-mod={mod.id} />
+                <div className="module-en">{mod.en}</div>
+                <div className="module-zh">{mod.zh}</div>
+                <div className="module-desc">{mod.desc}</div>
+                <div className="module-tags">
+                  {isActive ? <span className="tag">使用中</span> : null}
+                  {done ? <span className="tag ok">已完成</span> : null}
+                  {!ready ? <span className="tag warn">待连接</span> : null}
+                </div>
               </button>
-              <button className="btn btn-on-dark" type="button" onClick={() => setShowSetup(true)}>
-                配置 API
-              </button>
-            </div>
-          </div>
-        </section>
-      ) : (
-        <main className="studio">
-          <div className="studio-head">
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="work-area">
+        <div className="work-main">
+          <div className="work-head">
             <div>
-              <h1>创作流水线</h1>
-              <p>构思 → 分镜出图 → 图生视频 → 成片预览</p>
+              <div className="eyebrow">MODULE / {activeMeta.en}</div>
+              <h2>
+                {activeMeta.en} {activeMeta.zh}
+              </h2>
+              <p>
+                {active === "analyze" && "先判断素材值不值得做、风险在哪。"}
+                {active === "plan" && "和代理一起决定：做什么、怎么做最稳。"}
+                {active === "assets" && "生成静帧 / 参考资产，供后续图生视频锚定。"}
+                {active === "prompt" && "把方案落成可直接调用的出图 / 出视频提示词。"}
+                {active === "generate" && "提交平台生成，并回收成片结果。"}
+              </p>
             </div>
             {busy ? <span className="status-pill">{busy}</span> : null}
           </div>
 
-          <div className="steps" aria-label="流程步骤">
-            {[
-              ["1", "构思脚本"],
-              ["2", "分镜出图"],
-              ["3", "生成视频"],
-              ["4", "成片下载"],
-            ].map(([n, label], idx) => (
-              <div key={n} className={`step ${step === idx + 1 ? "active" : ""}`}>
-                <strong>0{n}</strong>
-                {label}
-              </div>
-            ))}
+          <div className="api-panel">
+            <div className="api-title">内部 Agent / 147AI</div>
+            <div className="api-rows">
+              <span className={caps.chat ? "on" : "off"}>对话：{caps.chat ? "Token 已配置" : "未配置"}</span>
+              <span className={caps.image ? "on" : "off"}>图片编辑：{caps.image ? "Token 已配置" : "未配置"}</span>
+              <span className={caps.video || setup.jimengReady ? "on" : "off"}>
+                视频：{caps.video || setup.jimengReady ? "已就绪" : "未配置"}
+              </span>
+            </div>
+            <button className="link-btn" type="button" onClick={() => setShowSetup(true)}>
+              ▶ 连接 147AI API 令牌
+            </button>
           </div>
 
-          <section className="panel">
-            <h2>01 · 创作主题</h2>
-            <p className="hint">输入你想拍的内容。系统会自动拆成多镜，再串起出图与出视频。</p>
-            <div className="field-grid">
+          {active === "generate" ? (
+            <div className="row-2 gen-opts">
               <div className="field">
-                <label htmlFor="idea">主题 / 脚本</label>
-                <textarea
-                  id="idea"
-                  value={idea}
-                  onChange={(e) => setIdea(e.target.value)}
-                  placeholder="描述风格、人物、场景与情绪"
-                />
+                <label htmlFor="provider">视频通道</label>
+                <select id="provider" value={provider} onChange={(e) => setProvider(e.target.value as "banana" | "jimeng")}>
+                  <option value="banana">147AI / Seedance</option>
+                  <option value="jimeng">即梦 / 火山（预留）</option>
+                </select>
               </div>
-              <div className="row-2">
-                <div className="field">
-                  <label htmlFor="sceneCount">镜头数</label>
-                  <select
-                    id="sceneCount"
-                    value={sceneCount}
-                    onChange={(e) => setSceneCount(Number(e.target.value))}
-                  >
-                    {[2, 3, 4, 5, 6].map((n) => (
-                      <option key={n} value={n}>
-                        {n} 镜
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field">
-                  <label htmlFor="aspect">画幅</label>
-                  <select
-                    id="aspect"
-                    value={aspectRatio}
-                    onChange={(e) => setAspectRatio(e.target.value)}
-                  >
-                    <option value="16:9">16:9 横屏</option>
-                    <option value="9:16">9:16 竖屏</option>
-                    <option value="1:1">1:1 方形</option>
-                  </select>
-                </div>
-              </div>
-              <div className="row-2">
-                <div className="field">
-                  <label htmlFor="provider">视频通道</label>
-                  <select
-                    id="provider"
-                    value={provider}
-                    onChange={(e) => setProvider(e.target.value as "banana" | "jimeng")}
-                  >
-                    <option value="banana">147AI / Seedance（推荐先用）</option>
-                    <option value="jimeng">即梦 / 火山引擎（预留）</option>
-                  </select>
-                </div>
-                <div className="field">
-                  <label htmlFor="duration">单镜时长（秒）</label>
-                  <select
-                    id="duration"
-                    value={duration}
-                    onChange={(e) => setDuration(Number(e.target.value))}
-                  >
-                    {[4, 5, 6, 8, 10].map((n) => (
-                      <option key={n} value={n}>
-                        {n}s
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              <div className="field">
+                <label htmlFor="duration">时长</label>
+                <select id="duration" value={duration} onChange={(e) => setDuration(Number(e.target.value))}>
+                  {[4, 5, 6, 8, 10].map((n) => (
+                    <option key={n} value={n}>
+                      {n}s
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
-            <div className="actions">
-              <button className="btn btn-primary" type="button" disabled={!!busy} onClick={handleBuildStoryboard}>
-                生成分镜
-              </button>
-            </div>
-          </section>
-
-          {scenes.length > 0 ? (
-            <section className="panel">
-              <h2>02–04 · 分镜与成片</h2>
-              <p className="hint">先批量出图，再按镜头提交图生视频。完成后可直接预览下载。</p>
-              <div className="actions" style={{ marginTop: 0, marginBottom: "1rem" }}>
-                <button className="btn btn-teal" type="button" disabled={!!busy} onClick={handleGenerateImages}>
-                  批量出图
-                </button>
-                <button className="btn btn-primary" type="button" disabled={!!busy} onClick={handleGenerateVideos}>
-                  批量出视频
-                </button>
-              </div>
-
-              <div className="scene-list">
-                {scenes.map((scene) => (
-                  <article key={scene.id} className="scene">
-                    <div>
-                      <h3>
-                        {scene.title} · {scene.beat}
-                      </h3>
-                      <p className="beat">出图与视频提示词已自动写好，可按需微调后重跑。</p>
-                      <p className="prompt">{scene.imagePrompt}</p>
-                      {typeof scene.progress === "number" ? (
-                        <div className="progress" aria-label="生成进度">
-                          <span style={{ width: `${Math.max(4, scene.progress)}%` }} />
-                        </div>
-                      ) : null}
-                      <div className="actions">
-                        {scene.videoUrl ? (
-                          <a className="btn btn-ghost" href={scene.videoUrl} target="_blank" rel="noreferrer">
-                            打开视频
-                          </a>
-                        ) : null}
-                      </div>
-                    </div>
-                    <div className="media-box">
-                      {scene.videoUrl ? (
-                        <video src={scene.videoUrl} controls playsInline />
-                      ) : scene.imageUrl ? (
-                        <img src={scene.imageUrl} alt={scene.title} />
-                      ) : (
-                        <div className="placeholder">等待出图</div>
-                      )}
-                    </div>
-                  </article>
-                ))}
-              </div>
-            </section>
           ) : null}
 
+          {(active === "assets" || active === "generate") && (
+            <div className="field">
+              <label htmlFor="aspect">画幅</label>
+              <select id="aspect" value={aspectRatio} onChange={(e) => setAspectRatio(e.target.value)}>
+                <option value="16:9">16:9</option>
+                <option value="9:16">9:16</option>
+                <option value="1:1">1:1</option>
+              </select>
+            </div>
+          )}
+
+          <div className="field">
+            <label htmlFor="draft">和代理对话，或填写生成要求</label>
+            <textarea id="draft" value={draft} onChange={(e) => setDraft(e.target.value)} rows={4} />
+          </div>
+
+          <div className="actions">
+            <button className="btn btn-primary" type="button" disabled={!!busy} onClick={runActiveModule}>
+              运行 {activeMeta.en}
+            </button>
+            {active !== "analyze" ? (
+              <button
+                className="btn btn-ghost"
+                type="button"
+                onClick={() => {
+                  const idx = MODULES.findIndex((m) => m.id === active);
+                  if (idx > 0) setActive(MODULES[idx - 1].id);
+                }}
+              >
+                上一步
+              </button>
+            ) : null}
+          </div>
+
           {error ? <p className="error">{error}</p> : null}
-        </main>
-      )}
+
+          <div className="output-block">
+            <div className="eyebrow">当前模块输出</div>
+            {active === "analyze" && <pre>{shot.analyze || "尚未运行"}</pre>}
+            {active === "plan" && <pre>{shot.plan || "尚未运行"}</pre>}
+            {active === "assets" &&
+              (shot.assetImage ? (
+                <img className="asset-preview" src={shot.assetImage} alt="资产预览" />
+              ) : (
+                <pre>尚未运行</pre>
+              ))}
+            {active === "prompt" && <pre>{shot.promptText || "尚未运行"}</pre>}
+            {active === "generate" &&
+              (shot.videoUrl ? (
+                <video className="asset-preview" src={shot.videoUrl} controls playsInline />
+              ) : (
+                <pre>
+                  {shot.taskId
+                    ? `任务已提交：${shot.taskId}\n进度：${shot.progress || 0}%`
+                    : "尚未运行"}
+                </pre>
+              ))}
+            {typeof shot.progress === "number" && active === "generate" && !shot.videoUrl ? (
+              <div className="progress">
+                <span style={{ width: `${Math.max(4, shot.progress)}%` }} />
+              </div>
+            ) : null}
+          </div>
+        </div>
+
+        <aside className="work-side">
+          <div className="side-card">
+            <div className="eyebrow">工具入口</div>
+            <button type="button" className="side-link" onClick={() => setShowSetup(true)}>
+              对话配置入口
+            </button>
+            <button type="button" className="side-link" onClick={() => setShowSetup(true)}>
+              工具配置入口
+            </button>
+            <p className="side-note">模块之间会自动承接上游输出：分析 → 方案 → 资产 → 提示词 → 生成。</p>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => {
+                const blob = [
+                  shot.analyze,
+                  shot.plan,
+                  shot.promptText,
+                  shot.videoPrompt,
+                ]
+                  .filter(Boolean)
+                  .join("\n\n---\n\n");
+                void navigator.clipboard.writeText(blob || "暂无内容");
+                setToast("已复制当前镜头可交接内容");
+              }}
+            >
+              预览并复制交接内容
+            </button>
+            <button type="button" className="side-link" onClick={() => setShowLogs(true)}>
+              查看当前及其他镜头输出
+            </button>
+          </div>
+        </aside>
+      </section>
+
+      {showLogs ? (
+        <div className="modal-backdrop" onClick={() => setShowLogs(false)}>
+          <div className="modal logs-modal" onClick={(e) => e.stopPropagation()}>
+            <h2>输出记录</h2>
+            <p>当前与其他镜头的模块结果。</p>
+            <div className="logs-list">
+              {shots.map((s) => (
+                <div key={s.id} className="log-item">
+                  <strong>{s.name}</strong>
+                  <div>ANALYZE：{s.done.analyze ? "完成" : "未完成"}</div>
+                  <div>PLAN：{s.done.plan ? "完成" : "未完成"}</div>
+                  <div>ASSETS：{s.done.assets ? "完成" : "未完成"}</div>
+                  <div>PROMPT：{s.done.prompt ? "完成" : "未完成"}</div>
+                  <div>GENERATE：{s.done.generate ? "完成" : "未完成"}</div>
+                </div>
+              ))}
+            </div>
+            <div className="actions">
+              <button className="btn btn-ghost" type="button" onClick={() => setShowLogs(false)}>
+                关闭
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {showSetup ? (
-        <SetupModal
-          initial={setup}
-          onClose={() => setShowSetup(false)}
-          onSave={handleSaveSetup}
-        />
+        <SetupModal initial={setup} onClose={() => setShowSetup(false)} onSave={handleSaveSetup} />
       ) : null}
 
       {toast ? <div className="toast">{toast}</div> : null}

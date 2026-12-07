@@ -237,3 +237,29 @@ function findInlineImage(payload) {
   }
   return null;
 }
+
+export async function chatCompletion(config, { system, user, temperature = 0.7 }) {
+  const url = `${base(config)}/v1/chat/completions`;
+  const body = {
+    model: config.chatModel || "gpt-4o-mini",
+    temperature,
+    messages: [
+      ...(system ? [{ role: "system", content: system }] : []),
+      { role: "user", content: user },
+    ],
+  };
+  const response = await fetch(url, {
+    method: "POST",
+    headers: authHeaders(config),
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    throw new Error(await readError(response));
+  }
+  const json = await response.json();
+  const text = json.choices?.[0]?.message?.content;
+  if (!text) {
+    throw new Error("对话接口未返回内容");
+  }
+  return { text, model: body.model, raw: json };
+}

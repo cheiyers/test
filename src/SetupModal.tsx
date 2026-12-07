@@ -12,6 +12,7 @@ export function SetupModal({ initial, onClose, onSave }: Props) {
   const [bananaApiKey, setBananaApiKey] = useState("");
   const [jimengAccessKey, setJimengAccessKey] = useState("");
   const [jimengSecretKey, setJimengSecretKey] = useState("");
+  const [chatModel, setChatModel] = useState(initial.chatModel || "gpt-4o-mini");
   const [imageModel, setImageModel] = useState(initial.imageModel);
   const [videoModel, setVideoModel] = useState(initial.videoModel);
   const [saving, setSaving] = useState(false);
@@ -27,6 +28,7 @@ export function SetupModal({ initial, onClose, onSave }: Props) {
         bananaApiKey: bananaApiKey || initial.bananaApiKey,
         jimengAccessKey: jimengAccessKey || initial.jimengAccessKey,
         jimengSecretKey: jimengSecretKey || initial.jimengSecretKey,
+        chatModel,
         imageModel,
         videoModel,
       });
@@ -39,30 +41,17 @@ export function SetupModal({ initial, onClose, onSave }: Props) {
 
   return (
     <div className="modal-backdrop" role="presentation" onClick={onClose}>
-      <div
-        className="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="setup-title"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2 id="setup-title">首次配置</h2>
-        <p>
-          只需配置一次。147AI Key 用于出图与 Seedance 出视频；即梦 AK/SK 预留给后期切换官方视频通道。
-        </p>
+      <div className="modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+        <h2>连接 API 令牌</h2>
+        <p>配置一次即可。147AI 负责对话 / 出图 / Seedance 视频；即梦 AK/SK 可选，用于 GENERATE 切换官方通道。</p>
         <form className="field-grid" onSubmit={handleSubmit}>
           <div className="field">
             <label htmlFor="bananaBaseUrl">147AI Base URL</label>
-            <input
-              id="bananaBaseUrl"
-              value={bananaBaseUrl}
-              onChange={(e) => setBananaBaseUrl(e.target.value)}
-              placeholder="https://api.147ai.cn"
-            />
+            <input id="bananaBaseUrl" value={bananaBaseUrl} onChange={(e) => setBananaBaseUrl(e.target.value)} />
           </div>
           <div className="field">
             <label htmlFor="bananaApiKey">
-              147AI / Banana API Key {initial.bananaApiKey ? `（当前 ${initial.bananaApiKey}）` : ""}
+              147AI API Key {initial.bananaApiKey ? `（当前 ${initial.bananaApiKey}）` : ""}
             </label>
             <input
               id="bananaApiKey"
@@ -73,28 +62,22 @@ export function SetupModal({ initial, onClose, onSave }: Props) {
               autoComplete="off"
             />
           </div>
-          <div className="row-2">
+          <div className="row-3">
+            <div className="field">
+              <label htmlFor="chatModel">对话模型</label>
+              <input id="chatModel" value={chatModel} onChange={(e) => setChatModel(e.target.value)} />
+            </div>
             <div className="field">
               <label htmlFor="imageModel">出图模型</label>
-              <input
-                id="imageModel"
-                value={imageModel}
-                onChange={(e) => setImageModel(e.target.value)}
-              />
+              <input id="imageModel" value={imageModel} onChange={(e) => setImageModel(e.target.value)} />
             </div>
             <div className="field">
               <label htmlFor="videoModel">视频模型</label>
-              <input
-                id="videoModel"
-                value={videoModel}
-                onChange={(e) => setVideoModel(e.target.value)}
-              />
+              <input id="videoModel" value={videoModel} onChange={(e) => setVideoModel(e.target.value)} />
             </div>
           </div>
           <div className="field">
-            <label htmlFor="jimengAccessKey">
-              即梦 / 火山 Access Key {initial.jimengAccessKey ? `（当前 ${initial.jimengAccessKey}）` : "（可选预留）"}
-            </label>
+            <label htmlFor="jimengAccessKey">即梦 Access Key（可选）</label>
             <input
               id="jimengAccessKey"
               type="password"
@@ -105,7 +88,7 @@ export function SetupModal({ initial, onClose, onSave }: Props) {
             />
           </div>
           <div className="field">
-            <label htmlFor="jimengSecretKey">即梦 / 火山 Secret Key（可选预留）</label>
+            <label htmlFor="jimengSecretKey">即梦 Secret Key（可选）</label>
             <input
               id="jimengSecretKey"
               type="password"
@@ -118,10 +101,10 @@ export function SetupModal({ initial, onClose, onSave }: Props) {
           {error ? <p className="error">{error}</p> : null}
           <div className="actions">
             <button className="btn btn-primary" type="submit" disabled={saving}>
-              {saving ? "保存中…" : "保存并开始用"}
+              {saving ? "保存中…" : "保存并连接"}
             </button>
             <button className="btn btn-ghost" type="button" onClick={onClose}>
-              稍后
+              取消
             </button>
           </div>
         </form>
