@@ -35,13 +35,17 @@ export async function pollinationsChat({ system, user }) {
   return { text, model: json.model || "pollinations", provider: "pollinations" };
 }
 
-export async function pollinationsImage({ prompt, aspectRatio = "16:9" }) {
+export async function pollinationsImage({ prompt, aspectRatio = "16:9", referenceImage }) {
   const size =
     aspectRatio === "9:16"
       ? { width: 432, height: 768 }
       : aspectRatio === "1:1"
         ? { width: 640, height: 640 }
         : { width: 768, height: 432 };
+
+  // Classic Pollinations image endpoint is text-to-image; referenceImage is ignored here
+  // but accepted so callers can pass uploads uniformly.
+  void referenceImage;
 
   const url =
     `https://image.pollinations.ai/prompt/${encodePrompt(prompt)}` +

@@ -43,8 +43,14 @@ async function runChat(runtime, payload) {
 }
 
 async function runImage(runtime, payload) {
-  if (runtime.provider === "pollinations") return pollinationsImage(payload);
-  return generateImage(toBananaConfig(runtime), payload);
+  if (runtime.provider === "pollinations") {
+    return pollinationsImage(payload);
+  }
+  return generateImage(toBananaConfig(runtime), {
+    prompt: payload.prompt,
+    aspectRatio: payload.aspectRatio,
+    referenceImage: payload.referenceImage,
+  });
 }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -179,11 +185,12 @@ app.post("/api/module/analyze", requireAuth, async (req, res) => {
     const ctx = requireModule(req, res, "analyze");
     if (!ctx) return;
     const idea = String(req.body?.idea || "").trim();
+    const referenceNote = String(req.body?.referenceNote || "").trim();
     if (!idea) return res.status(400).json({ error: "请输入要分析的素材/想法" });
     const { text } = await runChat(ctx.runtime, {
       system:
         "你是影视前期分析顾问。请用简洁中文输出：1) 画面可行性 2) 风险点 3) 建议镜头结构 4) 风格关键词。不要废话。",
-      user: `请分析这个创作想法：\n${idea}`,
+      user: `请分析这个创作想法：\n${idea}${referenceNote ? `\n\n用户已上传参考素材说明：${referenceNote}` : ""}`,
     });
     res.json({ module: "analyze", provider: ctx.runtime.provider, output: text });
   } catch (error) {
@@ -197,11 +204,12 @@ app.post("/api/module/plan", requireAuth, async (req, res) => {
     if (!ctx) return;
     const idea = String(req.body?.idea || "").trim();
     const analysis = String(req.body?.analysis || "").trim();
+    const referenceNote = String(req.body?.referenceNote || "").trim();
     if (!idea) return res.status(400).json({ error: "请输入需求" });
     const { text } = await runChat(ctx.runtime, {
       system:
         "你是制片沟通顾问。输出可执行方案：目标成片、镜头拆解、资产清单、生成顺序、备选方案。中文，条目清晰。",
-      user: `创作想法：${idea}\n\n上游分析结果：\n${analysis || "（暂无）"}\n\n请给出沟通方案。`,
+      user: `创作想法：${idea}\n\n上游分析结果：\n${analysis || "（暂无）"}${referenceNote ? `\n\n参考素材：${referenceNote}` : ""}\n\n请给出沟通方案。`,
     });
     res.json({ module: "plan", provider: ctx.runtime.provider, output: text });
   } catch (error) {
@@ -215,8 +223,9 @@ app.post("/api/module/assets", requireAuth, async (req, res) => {
     if (!ctx) return;
     const prompt = String(req.body?.prompt || "").trim();
     const aspectRatio = req.body?.aspectRatio || "16:9";
+    const referenceImage = req.body?.referenceImage;
     if (!prompt) return res.status(400).json({ error: "请输入资产/参考图提示词" });
-    const result = await runImage(ctx.runtime, { prompt, aspectRatio });
+    const result = await runImage(ctx.runtime, { prompt, aspectRatio, referenceImage });
     res.json({ module: "assets", provider: ctx.runtime.provider, ...result });
   } catch (error) {
     res.status(502).json({ error: error.message || "ASSETS 出图失败" });

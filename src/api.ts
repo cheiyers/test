@@ -133,24 +133,24 @@ export function saveShots<T = unknown>(shots: T[]) {
   });
 }
 
-export function runAnalyze(idea: string) {
+export function runAnalyze(idea: string, referenceNote?: string) {
   return request<{ output: string; provider?: string }>("/api/module/analyze", {
     method: "POST",
-    body: JSON.stringify({ idea }),
+    body: JSON.stringify({ idea, referenceNote }),
   });
 }
 
-export function runPlan(idea: string, analysis: string) {
+export function runPlan(idea: string, analysis: string, referenceNote?: string) {
   return request<{ output: string; provider?: string }>("/api/module/plan", {
     method: "POST",
-    body: JSON.stringify({ idea, analysis }),
+    body: JSON.stringify({ idea, analysis, referenceNote }),
   });
 }
 
-export function runAssets(prompt: string, aspectRatio: string) {
+export function runAssets(prompt: string, aspectRatio: string, referenceImage?: string) {
   return request<{ imageUrl: string; provider?: string }>("/api/module/assets", {
     method: "POST",
-    body: JSON.stringify({ prompt, aspectRatio }),
+    body: JSON.stringify({ prompt, aspectRatio, referenceImage }),
   });
 }
 

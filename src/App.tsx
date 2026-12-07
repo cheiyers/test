@@ -16,9 +16,8 @@ import {
   saveShots,
 } from "./api";
 import { AuthScreen } from "./AuthScreen";
+import { ModuleWorkspace, ModuleId } from "./ModuleWorkspace";
 import { SetupModal } from "./SetupModal";
-
-type ModuleId = "analyze" | "plan" | "assets" | "prompt" | "generate";
 
 type Shot = {
   id: string;
@@ -28,6 +27,9 @@ type Shot = {
   plan: string;
   assetPrompt: string;
   assetImage?: string;
+  assetHistory?: string[];
+  uploadImage?: string;
+  uploadVideo?: string;
   promptText: string;
   videoPrompt: string;
   videoUrl?: string;
@@ -119,10 +121,32 @@ function createShot(index: number): Shot {
     analyze: "",
     plan: "",
     assetPrompt: "",
+    assetHistory: [],
     promptText: "",
     videoPrompt: "",
     done: {},
   };
+}
+
+function downloadDataUrl(dataUrl: string, filename: string) {
+  const a = document.createElement("a");
+  a.href = dataUrl;
+  a.download = filename;
+  a.click();
+}
+
+function downloadText(text: string, filename: string) {
+  const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  downloadDataUrl(url, filename);
+  URL.revokeObjectURL(url);
+}
+
+function mediaNote(shot: Shot) {
+  const bits = [];
+  if (shot.uploadImage) bits.push("已上传参考图片");
+  if (shot.uploadVideo) bits.push("已上传参考视频");
+  return bits.join("；");
 }
 
 export default function App() {
@@ -245,30 +269,32 @@ export default function App() {
       if (active === "analyze") {
         setBusy("ANALYZE 分析中…");
         const idea = draft.trim() || shot.idea;
-        const { output } = await runAnalyze(idea);
+        const { output } = await runAnalyze(idea, mediaNote(shot));
         updateShot({ idea, analyze: output });
         markDone("analyze");
-        setToast("ANALYZE 完成，可进入 PLAN");
-        setActive("plan");
+        setToast("ANALYZE 完成，可在右侧直接编辑结果");
       } else if (active === "plan") {
         setBusy("PLAN 生成方案中…");
         const idea = draft.trim() || shot.idea;
-        const { output } = await runPlan(idea, shot.analyze);
+        const { output } = await runPlan(idea, shot.analyze, mediaNote(shot));
         updateShot({ idea, plan: output });
         markDone("plan");
-        setToast("PLAN 完成，可进入 ASSETS");
-        setActive("assets");
+        setToast("PLAN 完成，可在右侧直接编辑方案");
       } else if (active === "assets") {
         setBusy("ASSETS 出图中…");
         const prompt =
           draft.trim() ||
           shot.assetPrompt ||
           `${shot.idea}，电影静帧，高细节，适合图生视频`;
-        const { imageUrl } = await runAssets(prompt, aspectRatio);
-        updateShot({ assetPrompt: prompt, assetImage: imageUrl });
+        const { imageUrl } = await runAssets(
+          prompt,
+          aspectRatio,
+          shot.uploadImage || undefined,
+        );
+        const history = [...(shot.assetHistory || []), imageUrl].slice(-8);
+        updateShot({ assetPrompt: prompt, assetImage: imageUrl, assetHistory: history });
         markDone("assets");
-        setToast("ASSETS 完成，可进入 PROMPT");
-        setActive("prompt");
+        setToast("ASSETS 完成，可在画布切换历史 / 下载 / 送去 GENERATE");
       } else if (active === "prompt") {
         setBusy("PROMPT 优化中…");
         const idea = draft.trim() || shot.idea;
@@ -280,8 +306,7 @@ export default function App() {
             ?.replace(/^[^:：]*[:：]\s*/, "") || output;
         updateShot({ promptText: output, videoPrompt: videoLine });
         markDone("prompt");
-        setToast("PROMPT 完成，可进入 GENERATE");
-        setActive("generate");
+        setToast("PROMPT 完成，可编辑后套用到 GENERATE");
       } else if (active === "generate") {
         setBusy("GENERATE 提交中…");
         const prompt = draft.trim() || shot.videoPrompt || shot.promptText || shot.idea;
@@ -295,9 +320,8 @@ export default function App() {
           provider: genProvider,
           aspectRatio,
           duration,
-          referenceImage: shot.assetImage,
+          referenceImage: shot.uploadImage || shot.assetImage,
         });
-        // local_motion returns completed video immediately
         if (created.videoUrl || created.status === "completed") {
           updateShot({
             videoPrompt: prompt,
@@ -306,13 +330,16 @@ export default function App() {
             progress: 100,
           });
           markDone("generate");
-          setToast("GENERATE 完成，可预览成片");
+          setToast("GENERATE 完成，可在画布预览下载");
         } else {
           updateShot({ videoPrompt: prompt, taskId: created.taskId, progress: 5 });
           setBusy("GENERATE 渲染中…");
           let videoUrl = "";
           for (let i = 0; i < 90; i += 1) {
-            const status = await pollGenerate(created.taskId, genProvider === "local_motion" ? "banana" : genProvider);
+            const status = await pollGenerate(
+              created.taskId,
+              genProvider === "local_motion" ? "banana" : genProvider,
+            );
             updateShot({ progress: status.progress || Math.min(95, 10 + i * 2) });
             if (["completed", "succeeded"].includes(status.status) && status.videoUrl) {
               videoUrl = status.videoUrl;
@@ -326,7 +353,7 @@ export default function App() {
           if (!videoUrl) throw new Error("生成超时，请稍后重试");
           updateShot({ videoUrl, progress: 100 });
           markDone("generate");
-          setToast("GENERATE 完成，可预览成片");
+          setToast("GENERATE 完成，可在画布预览下载");
         }
       }
     } catch (err) {
@@ -466,11 +493,11 @@ export default function App() {
                 {activeMeta.en} {activeMeta.zh}
               </h2>
               <p>
-                {active === "analyze" && "先判断素材值不值得做、风险在哪。"}
-                {active === "plan" && "和代理一起决定：做什么、怎么做最稳。"}
-                {active === "assets" && "生成静帧 / 参考资产，供后续图生视频锚定。"}
-                {active === "prompt" && "把方案落成可直接调用的出图 / 出视频提示词。"}
-                {active === "generate" && "提交平台生成，并回收成片结果。"}
+                {active === "analyze" && "可上传参考图/视频，运行后在右侧直接编辑分析结果。"}
+                {active === "plan" && "输入需求并上传素材，运行后在右侧可视化编辑方案。"}
+                {active === "assets" && "上传参考图后出图，画布可切换历史、下载、送去 GENERATE。"}
+                {active === "prompt" && "生成提示词后可直接改字，再套用到下一步。"}
+                {active === "generate" && "用上传图或资产锚定生成，成片可在当前页预览下载。"}
               </p>
             </div>
             {busy ? <span className="status-pill">{busy}</span> : null}
@@ -493,82 +520,86 @@ export default function App() {
             </button>
           </div>
 
-          {active === "generate" ? (
-            <div className="field">
-              <label htmlFor="duration">时长</label>
-              <select id="duration" value={duration} onChange={(e) => setDuration(Number(e.target.value))}>
-                {[4, 5, 6, 8, 10].map((n) => (
-                  <option key={n} value={n}>
-                    {n}s
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : null}
-
-          {(active === "assets" || active === "generate") && (
-            <div className="field">
-              <label htmlFor="aspect">画幅</label>
-              <select id="aspect" value={aspectRatio} onChange={(e) => setAspectRatio(e.target.value)}>
-                <option value="16:9">16:9</option>
-                <option value="9:16">9:16</option>
-                <option value="1:1">1:1</option>
-              </select>
-            </div>
-          )}
-
-          <div className="field">
-            <label htmlFor="draft">和代理对话，或填写生成要求</label>
-            <textarea id="draft" value={draft} onChange={(e) => setDraft(e.target.value)} rows={4} />
-          </div>
-
-          <div className="actions">
-            <button className="btn btn-primary" type="button" disabled={!!busy} onClick={() => void runActiveModule()}>
-              运行 {activeMeta.en}
-            </button>
-            {active !== "analyze" ? (
-              <button
-                className="btn btn-ghost"
-                type="button"
-                onClick={() => {
-                  const idx = MODULES.findIndex((m) => m.id === active);
-                  if (idx > 0) setActive(MODULES[idx - 1].id);
-                }}
-              >
-                上一步
-              </button>
-            ) : null}
-          </div>
-
           {error ? <p className="error">{error}</p> : null}
 
-          <div className="output-block">
-            <div className="eyebrow">当前模块输出</div>
-            {active === "analyze" && <pre>{shot.analyze || "尚未运行"}</pre>}
-            {active === "plan" && <pre>{shot.plan || "尚未运行"}</pre>}
-            {active === "assets" &&
-              (shot.assetImage ? (
-                <img className="asset-preview" src={shot.assetImage} alt="资产预览" />
-              ) : (
-                <pre>尚未运行</pre>
-              ))}
-            {active === "prompt" && <pre>{shot.promptText || "尚未运行"}</pre>}
-            {active === "generate" &&
-              (shot.videoUrl ? (
-                <video className="asset-preview" src={shot.videoUrl} controls playsInline />
-              ) : (
-                <pre>
-                  {shot.taskId
-                    ? `任务已提交：${shot.taskId}\n进度：${shot.progress || 0}%`
-                    : "尚未运行"}
-                </pre>
-              ))}
-            {typeof shot.progress === "number" && active === "generate" && !shot.videoUrl ? (
-              <div className="progress">
-                <span style={{ width: `${Math.max(4, shot.progress)}%` }} />
-              </div>
-            ) : null}
-          </div>
+          <ModuleWorkspace
+            moduleId={active}
+            shot={shot}
+            draft={draft}
+            busy={!!busy}
+            aspectRatio={aspectRatio}
+            duration={duration}
+            onDraftChange={setDraft}
+            onAspectChange={setAspectRatio}
+            onDurationChange={setDuration}
+            onUploadImage={(dataUrl) => {
+              updateShot({ uploadImage: dataUrl });
+              setToast("图片已上传到当前模块");
+            }}
+            onUploadVideo={(dataUrl) => {
+              updateShot({ uploadVideo: dataUrl });
+              setToast("视频已上传到当前模块");
+            }}
+            onClearUpload={(kind) => {
+              updateShot(kind === "image" ? { uploadImage: undefined } : { uploadVideo: undefined });
+            }}
+            onTextOutputChange={(moduleId, value) => {
+              if (moduleId === "analyze") updateShot({ analyze: value });
+              if (moduleId === "plan") updateShot({ plan: value });
+              if (moduleId === "prompt") {
+                const videoLine =
+                  value
+                    .split("\n")
+                    .find((l) => /VIDEO|视频/i.test(l))
+                    ?.replace(/^[^:：]*[:：]\s*/, "") || value;
+                updateShot({ promptText: value, videoPrompt: videoLine });
+              }
+            }}
+            onSelectHistoryImage={(url) => updateShot({ assetImage: url })}
+            onRun={() => void runActiveModule()}
+            onApplyTextToDraft={() => {
+              const text =
+                active === "analyze"
+                  ? shot.analyze
+                  : active === "plan"
+                    ? shot.plan
+                    : shot.promptText;
+              if (!text) return;
+              setDraft(text);
+              setToast("已把结果套用到输入框，可继续改后重跑");
+            }}
+            onUseAssetForGenerate={() => {
+              if (!shot.assetImage) return;
+              setActive("generate");
+              setDraft(shot.videoPrompt || shot.promptText || shot.idea);
+              setToast("已跳到 GENERATE，并将当前资产作为参考");
+            }}
+            onDownload={(kind) => {
+              if (kind === "text") {
+                const text =
+                  active === "analyze"
+                    ? shot.analyze
+                    : active === "plan"
+                      ? shot.plan
+                      : shot.promptText;
+                if (!text) return;
+                downloadText(text, `${active}-${shot.name}.txt`);
+                return;
+              }
+              if (kind === "image" && shot.assetImage) {
+                downloadDataUrl(shot.assetImage, `${shot.name}-asset.jpg`);
+                return;
+              }
+              if (kind === "video" && shot.videoUrl) {
+                downloadDataUrl(shot.videoUrl, `${shot.name}.mp4`);
+              }
+            }}
+            onGoPrev={() => {
+              const idx = MODULES.findIndex((m) => m.id === active);
+              if (idx > 0) setActive(MODULES[idx - 1].id);
+            }}
+            canGoPrev={active !== "analyze"}
+          />
         </div>
 
         <aside className="work-side">
