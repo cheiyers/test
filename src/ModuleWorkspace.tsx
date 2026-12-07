@@ -1,4 +1,4 @@
-import { ChangeEvent, useRef } from "react";
+import { ChangeEvent, useEffect, useRef, useState } from "react";
 
 export type ModuleId = "analyze" | "plan" | "assets" | "prompt" | "generate";
 
@@ -14,6 +14,8 @@ export type ShotMedia = {
   progress?: number;
   taskId?: string;
 };
+
+type StageMode = "dock" | "focus" | "fullscreen";
 
 type Props = {
   moduleId: ModuleId;
@@ -41,14 +43,43 @@ type Props = {
 export function ModuleWorkspace(props: Props) {
   const imageInput = useRef<HTMLInputElement>(null);
   const videoInput = useRef<HTMLInputElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [mode, setMode] = useState<StageMode>("dock");
+
+  const hasResult =
+    Boolean(props.shot.analyze && props.moduleId === "analyze") ||
+    Boolean(props.shot.plan && props.moduleId === "plan") ||
+    Boolean(props.shot.promptText && props.moduleId === "prompt") ||
+    Boolean(props.shot.assetImage && props.moduleId === "assets") ||
+    Boolean(props.shot.videoUrl && props.moduleId === "generate") ||
+    props.busy;
+
+  useEffect(() => {
+    if ((props.busy || hasResult) && mode === "dock") {
+      setMode("focus");
+    }
+  }, [props.busy, hasResult]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key !== "Escape" || mode === "dock") return;
+      setMode(mode === "fullscreen" ? "focus" : "dock");
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [mode]);
+
+  useEffect(() => {
+    document.body.classList.toggle("stage-locked", mode !== "dock");
+    return () => document.body.classList.remove("stage-locked");
+  }, [mode]);
 
   async function readFile(file: File): Promise<string> {
     const buffer = await file.arrayBuffer();
     const bytes = new Uint8Array(buffer);
     let binary = "";
     for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
-    const b64 = btoa(binary);
-    return `data:${file.type || "application/octet-stream"};base64,${b64}`;
+    return `data:${file.type || "application/octet-stream"};base64,${btoa(binary)}`;
   }
 
   async function onPickImage(event: ChangeEvent<HTMLInputElement>) {
@@ -82,8 +113,142 @@ export function ModuleWorkspace(props: Props) {
           ? props.shot.promptText
           : "";
 
+  const stage = (
+    <div
+      ref={stageRef}
+      className={`workspace-stage mode-${mode} ${props.busy ? "is-busy" : ""} ${hasResult ? "has-result" : ""}`}
+    >
+      <div className="stage-toolbar">
+        <div>
+          <div className="eyebrow">可视化结果 / 直接操作</div>
+          <div className="stage-mode-label">
+            {mode === "dock" ? "停靠模式" : mode === "focus" ? "专注大窗" : "全屏工作台"}
+            {props.busy ? " · 渲染中" : hasResult ? " · 可编辑" : ""}
+          </div>
+        </div>
+        <div className="actions" style={{ marginTop: 0 }}>
+          <button
+            className="btn btn-ghost"
+            type="button"
+            onClick={() =>
+              setMode(mode === "dock" ? "focus" : mode === "focus" ? "dock" : "focus")
+            }
+          >
+            {mode === "dock" ? "放大窗口" : mode === "focus" ? "收起大窗" : "收起为大窗"}
+          </button>
+          <button
+            className="btn btn-ghost"
+            type="button"
+            onClick={() => setMode(mode === "fullscreen" ? "focus" : "fullscreen")}
+          >
+            {mode === "fullscreen" ? "退出全屏" : "全屏"}
+          </button>
+          {(props.moduleId === "analyze" || props.moduleId === "plan" || props.moduleId === "prompt") &&
+          textValue ? (
+            <>
+              <button className="btn btn-ghost" type="button" onClick={props.onApplyTextToDraft}>
+                套用到输入框
+              </button>
+              <button className="btn btn-ghost" type="button" onClick={() => props.onDownload("text")}>
+                下载文本
+              </button>
+            </>
+          ) : null}
+          {props.moduleId === "assets" && props.shot.assetImage ? (
+            <>
+              <button className="btn btn-ghost" type="button" onClick={props.onUseAssetForGenerate}>
+                用于 GENERATE
+              </button>
+              <button className="btn btn-ghost" type="button" onClick={() => props.onDownload("image")}>
+                下载图片
+              </button>
+            </>
+          ) : null}
+          {props.moduleId === "generate" && props.shot.videoUrl ? (
+            <button className="btn btn-ghost" type="button" onClick={() => props.onDownload("video")}>
+              下载视频
+            </button>
+          ) : null}
+          <button className="btn btn-primary" type="button" disabled={props.busy} onClick={props.onRun}>
+            重新生成
+          </button>
+        </div>
+      </div>
+
+      {props.busy ? (
+        <div className="render-pulse" aria-hidden="true">
+          <span />
+          <span />
+          <span />
+        </div>
+      ) : null}
+
+      <div className="stage-canvas">
+        {(props.moduleId === "analyze" || props.moduleId === "plan" || props.moduleId === "prompt") && (
+          <textarea
+            className="stage-editor"
+            value={textValue}
+            onChange={(e) =>
+              props.onTextOutputChange(props.moduleId as "analyze" | "plan" | "prompt", e.target.value)
+            }
+            placeholder="运行后可在此直接编辑结果，并套用到下一步"
+          />
+        )}
+
+        {props.moduleId === "assets" && (
+          <div className="stage-media">
+            {props.shot.assetImage ? (
+              <img className="stage-fade-in" src={props.shot.assetImage} alt="生成资产" />
+            ) : props.shot.uploadImage ? (
+              <img className="stage-fade-in" src={props.shot.uploadImage} alt="上传参考" />
+            ) : (
+              <div className="stage-empty">运行 ASSETS 后，这里显示可操作的图片画布</div>
+            )}
+            {props.shot.assetHistory && props.shot.assetHistory.length > 1 ? (
+              <div className="history-strip">
+                {props.shot.assetHistory.map((url, idx) => (
+                  <button
+                    key={`${idx}-${url.slice(0, 24)}`}
+                    type="button"
+                    className={`history-thumb ${url === props.shot.assetImage ? "active" : ""}`}
+                    onClick={() => props.onSelectHistoryImage(url)}
+                  >
+                    <img src={url} alt={`历史 ${idx + 1}`} />
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        )}
+
+        {props.moduleId === "generate" && (
+          <div className="stage-media">
+            {props.shot.videoUrl ? (
+              <video className="stage-fade-in" src={props.shot.videoUrl} controls playsInline autoPlay loop />
+            ) : props.shot.uploadVideo ? (
+              <video className="stage-fade-in" src={props.shot.uploadVideo} controls playsInline />
+            ) : props.shot.assetImage || props.shot.uploadImage ? (
+              <img
+                className="stage-fade-in"
+                src={props.shot.assetImage || props.shot.uploadImage}
+                alt="待生成参考"
+              />
+            ) : (
+              <div className="stage-empty">运行 GENERATE 后，这里可直接预览并下载成片</div>
+            )}
+            {typeof props.shot.progress === "number" && !props.shot.videoUrl ? (
+              <div className="progress">
+                <span style={{ width: `${Math.max(4, props.shot.progress)}%` }} />
+              </div>
+            ) : null}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
   return (
-    <div className="workspace">
+    <div className={`workspace ${mode !== "dock" ? "workspace-expanded" : ""}`}>
       <div className="workspace-input">
         <div className="upload-row">
           <div className="upload-card">
@@ -170,110 +335,36 @@ export function ModuleWorkspace(props: Props) {
         </div>
 
         <div className="actions">
-          <button className="btn btn-primary" type="button" disabled={props.busy} onClick={props.onRun}>
-            {props.busy ? "运行中…" : `运行并可视化`}
+          <button
+            className="btn btn-primary"
+            type="button"
+            disabled={props.busy}
+            onClick={() => {
+              setMode("focus");
+              props.onRun();
+            }}
+          >
+            {props.busy ? "运行中…" : "运行并打开可视化窗"}
           </button>
           {props.canGoPrev ? (
             <button className="btn btn-ghost" type="button" onClick={props.onGoPrev}>
               上一步
             </button>
           ) : null}
+          <button className="btn btn-ghost" type="button" onClick={() => setMode("focus")}>
+            打开大窗
+          </button>
         </div>
       </div>
 
-      <div className="workspace-stage">
-        <div className="stage-toolbar">
-          <div className="eyebrow">可视化结果 / 直接操作</div>
-          <div className="actions" style={{ marginTop: 0 }}>
-            {(props.moduleId === "analyze" || props.moduleId === "plan" || props.moduleId === "prompt") && textValue ? (
-              <>
-                <button className="btn btn-ghost" type="button" onClick={props.onApplyTextToDraft}>
-                  套用到输入框
-                </button>
-                <button className="btn btn-ghost" type="button" onClick={() => props.onDownload("text")}>
-                  下载文本
-                </button>
-              </>
-            ) : null}
-            {props.moduleId === "assets" && props.shot.assetImage ? (
-              <>
-                <button className="btn btn-ghost" type="button" onClick={props.onUseAssetForGenerate}>
-                  用于 GENERATE
-                </button>
-                <button className="btn btn-ghost" type="button" onClick={() => props.onDownload("image")}>
-                  下载图片
-                </button>
-              </>
-            ) : null}
-            {props.moduleId === "generate" && props.shot.videoUrl ? (
-              <button className="btn btn-ghost" type="button" onClick={() => props.onDownload("video")}>
-                下载视频
-              </button>
-            ) : null}
-            <button className="btn btn-primary" type="button" disabled={props.busy} onClick={props.onRun}>
-              重新生成
-            </button>
-          </div>
+      {mode === "dock" ? stage : null}
+
+      {mode !== "dock" ? (
+        <div className={`stage-overlay mode-${mode}`} role="dialog" aria-modal="true">
+          <div className="stage-overlay-backdrop" onClick={() => setMode("dock")} />
+          <div className="stage-overlay-panel">{stage}</div>
         </div>
-
-        <div className="stage-canvas">
-          {(props.moduleId === "analyze" || props.moduleId === "plan" || props.moduleId === "prompt") && (
-            <textarea
-              className="stage-editor"
-              value={textValue}
-              onChange={(e) =>
-                props.onTextOutputChange(props.moduleId as "analyze" | "plan" | "prompt", e.target.value)
-              }
-              placeholder="运行后可在此直接编辑结果，并套用到下一步"
-            />
-          )}
-
-          {props.moduleId === "assets" && (
-            <div className="stage-media">
-              {props.shot.assetImage ? (
-                <img src={props.shot.assetImage} alt="生成资产" />
-              ) : props.shot.uploadImage ? (
-                <img src={props.shot.uploadImage} alt="上传参考" />
-              ) : (
-                <div className="stage-empty">运行 ASSETS 后，这里显示可操作的图片画布</div>
-              )}
-              {props.shot.assetHistory && props.shot.assetHistory.length > 1 ? (
-                <div className="history-strip">
-                  {props.shot.assetHistory.map((url, idx) => (
-                    <button
-                      key={`${idx}-${url.slice(0, 24)}`}
-                      type="button"
-                      className={`history-thumb ${url === props.shot.assetImage ? "active" : ""}`}
-                      onClick={() => props.onSelectHistoryImage(url)}
-                    >
-                      <img src={url} alt={`历史 ${idx + 1}`} />
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-          )}
-
-          {props.moduleId === "generate" && (
-            <div className="stage-media">
-              {props.shot.videoUrl ? (
-                <video src={props.shot.videoUrl} controls playsInline autoPlay loop />
-              ) : props.shot.uploadVideo ? (
-                <video src={props.shot.uploadVideo} controls playsInline />
-              ) : props.shot.assetImage || props.shot.uploadImage ? (
-                <img src={props.shot.assetImage || props.shot.uploadImage} alt="待生成参考" />
-              ) : (
-                <div className="stage-empty">运行 GENERATE 后，这里可直接预览并下载成片</div>
-              )}
-              {typeof props.shot.progress === "number" && !props.shot.videoUrl ? (
-                <div className="progress">
-                  <span style={{ width: `${Math.max(4, props.shot.progress)}%` }} />
-                </div>
-              ) : null}
-            </div>
-          )}
-        </div>
-      </div>
+      ) : null}
     </div>
   );
 }

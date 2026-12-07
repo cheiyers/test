@@ -390,6 +390,12 @@ export default function App() {
 
   return (
     <div className="desk">
+      <div className="ambient" aria-hidden="true">
+        <span className="orb orb-a" />
+        <span className="orb orb-b" />
+        <span className="orb orb-c" />
+        <span className="grid-glow" />
+      </div>
       <header className="desk-top">
         <div className="desk-brand">
           <div className="desk-brand-zh">实拍 × AI 工作台</div>

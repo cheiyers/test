@@ -36,6 +36,10 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+body.stage-locked {
+  overflow: hidden;
+}
+
 button,
 input,
 textarea,
@@ -49,10 +53,70 @@ button {
 }
 
 .desk {
+  position: relative;
   min-height: 100vh;
   width: min(1280px, calc(100% - 2rem));
   margin: 0 auto;
   padding: 1.1rem 0 2.5rem;
+  isolation: isolate;
+}
+
+.ambient {
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+}
+
+.orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(40px);
+  opacity: 0.35;
+  animation: orb-drift 14s ease-in-out infinite alternate;
+}
+
+.orb-a {
+  width: 420px;
+  height: 420px;
+  left: -80px;
+  top: 8%;
+  background: rgba(120, 150, 220, 0.28);
+}
+
+.orb-b {
+  width: 360px;
+  height: 360px;
+  right: -60px;
+  top: 28%;
+  background: rgba(215, 176, 122, 0.18);
+  animation-delay: -4s;
+}
+
+.orb-c {
+  width: 480px;
+  height: 480px;
+  left: 30%;
+  bottom: -120px;
+  background: rgba(90, 180, 160, 0.12);
+  animation-delay: -7s;
+}
+
+.grid-glow {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 64px 64px;
+  mask-image: radial-gradient(circle at 50% 20%, black, transparent 70%);
+  animation: grid-shift 22s linear infinite;
+}
+
+.desk > *:not(.ambient) {
+  position: relative;
+  z-index: 1;
 }
 
 .auth-shell {
@@ -241,19 +305,32 @@ button {
   border-radius: 18px;
   padding: 1rem 0.95rem 0.95rem;
   min-height: 168px;
-  transition: border-color 180ms ease, transform 180ms ease, box-shadow 180ms ease;
+  transition:
+    border-color 220ms ease,
+    transform 220ms ease,
+    box-shadow 220ms ease,
+    background 220ms ease;
+  animation: card-rise 560ms ease both;
 }
 
+.module-card:nth-child(2) { animation-delay: 40ms; }
+.module-card:nth-child(3) { animation-delay: 80ms; }
+.module-card:nth-child(4) { animation-delay: 120ms; }
+.module-card:nth-child(5) { animation-delay: 160ms; }
+
 .module-card:hover {
-  transform: translateY(-2px);
+  transform: translateY(-4px) scale(1.01);
   border-color: var(--line-strong);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28);
 }
 
 .module-card.active {
   border-color: rgba(240, 240, 240, 0.7);
   box-shadow:
     0 0 0 1px rgba(255, 255, 255, 0.08),
-    0 0 28px rgba(190, 205, 255, 0.12);
+    0 0 34px rgba(190, 205, 255, 0.18);
+  background:
+    linear-gradient(180deg, rgba(36, 40, 52, 0.98), rgba(16, 18, 26, 0.96));
 }
 
 .module-card.done {
@@ -362,12 +439,95 @@ button {
   margin-top: 0.35rem;
 }
 
+.workspace.workspace-expanded {
+  grid-template-columns: 1fr;
+}
+
 .workspace-input,
 .workspace-stage {
   border: 1px solid var(--line);
   border-radius: 16px;
   background: rgba(255, 255, 255, 0.02);
   padding: 0.9rem;
+  animation: card-rise 500ms ease both;
+}
+
+.workspace-stage.is-busy {
+  border-color: rgba(215, 176, 122, 0.45);
+  box-shadow: 0 0 0 1px rgba(215, 176, 122, 0.12), 0 0 40px rgba(120, 150, 220, 0.12);
+}
+
+.workspace-stage.has-result {
+  border-color: rgba(125, 206, 173, 0.28);
+}
+
+.stage-mode-label {
+  margin-top: 0.2rem;
+  color: var(--mute);
+  font-size: 0.78rem;
+}
+
+.stage-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  animation: fade-in 180ms ease;
+}
+
+.stage-overlay-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(2, 3, 6, 0.72);
+  backdrop-filter: blur(10px);
+}
+
+.stage-overlay-panel {
+  position: relative;
+  z-index: 1;
+  width: min(1100px, 100%);
+  max-height: min(92vh, 980px);
+  overflow: auto;
+  animation: stage-pop 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.stage-overlay.mode-fullscreen .stage-overlay-panel {
+  width: min(100vw - 1rem, 100%);
+  max-height: calc(100vh - 1rem);
+  height: calc(100vh - 1rem);
+}
+
+.stage-overlay .workspace-stage {
+  min-height: 70vh;
+  background: linear-gradient(180deg, rgba(18, 20, 28, 0.98), rgba(10, 11, 16, 0.98));
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
+}
+
+.stage-overlay.mode-fullscreen .workspace-stage {
+  min-height: calc(100vh - 1.8rem);
+}
+
+.render-pulse {
+  display: flex;
+  gap: 0.35rem;
+  margin-bottom: 0.7rem;
+}
+
+.render-pulse span {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--gold);
+  animation: pulse-dot 1s ease-in-out infinite;
+}
+
+.render-pulse span:nth-child(2) { animation-delay: 0.15s; }
+.render-pulse span:nth-child(3) { animation-delay: 0.3s; }
+
+.stage-fade-in {
+  animation: media-in 480ms ease both;
 }
 
 .upload-row {
@@ -416,6 +576,13 @@ button {
 
 .stage-canvas {
   min-height: 320px;
+}
+
+.stage-overlay .stage-canvas,
+.stage-overlay .stage-editor,
+.stage-overlay .stage-media,
+.stage-overlay .stage-empty {
+  min-height: min(62vh, 620px);
 }
 
 .stage-editor {
@@ -829,6 +996,78 @@ button {
   }
   to {
     stroke-dashoffset: -48;
+  }
+}
+
+@keyframes orb-drift {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    transform: translate3d(40px, 28px, 0) scale(1.12);
+  }
+}
+
+@keyframes grid-shift {
+  from {
+    background-position: 0 0, 0 0;
+  }
+  to {
+    background-position: 64px 32px, 32px 64px;
+  }
+}
+
+@keyframes card-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes stage-pop {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  50% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes media-in {
+  from {
+    opacity: 0;
+    transform: scale(1.02);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }
 
