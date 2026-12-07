@@ -42,8 +42,8 @@ export function SetupModal({ initial, onClose, onSave }: Props) {
   return (
     <div className="modal-backdrop" role="presentation" onClick={onClose}>
       <div className="modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-        <h2>连接 API 令牌</h2>
-        <p>配置一次即可。147AI 负责对话 / 出图 / Seedance 视频；即梦 AK/SK 可选，用于 GENERATE 切换官方通道。</p>
+        <h2>连接我的 API 令牌</h2>
+        <p>仅保存在你的账号下。147AI 负责对话 / 出图 / Seedance 视频；即梦 AK/SK 可选。</p>
         <form className="field-grid" onSubmit={handleSubmit}>
           <div className="field">
             <label htmlFor="bananaBaseUrl">147AI Base URL</label>

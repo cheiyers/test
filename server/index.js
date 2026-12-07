@@ -1,22 +1,38 @@
+import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import {
-  getConfig,
+  clearSessionCookie,
+  loginUser,
+  logoutUser,
+  readSessionToken,
+  registerUser,
+  requireAuth,
+  setSessionCookie,
+} from "./auth.js";
+import {
+  capabilityStatus,
+  destroySession,
+  findUserById,
+  getSession,
+  getUserConfig,
+  getUserShots,
   hasBananaKey,
   hasJimengKeys,
-  saveConfig,
   maskSecret,
-  capabilityStatus,
-} from "./config.js";
+  publicUser,
+  saveUserConfig,
+  saveUserShots,
+} from "./store.js";
 import {
-  generateImage,
+  chatCompletion,
   createVideo,
+  generateImage,
   getVideoStatus,
   resolveVideoUrl,
-  chatCompletion,
 } from "./providers/banana.js";
 import { createJimengTask, getJimengResult } from "./providers/jimeng.js";
 
@@ -26,15 +42,59 @@ const isProd = process.env.NODE_ENV === "production";
 const port = Number(process.env.PORT || 8787);
 
 const app = express();
-app.use(cors());
+app.use(
+  cors({
+    origin: true,
+    credentials: true,
+  }),
+);
+app.use(cookieParser());
 app.use(express.json({ limit: "25mb" }));
 
 app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, service: "production-desk" });
+  res.json({ ok: true, service: "production-desk", auth: true });
 });
 
-app.get("/api/setup", (_req, res) => {
-  const config = getConfig();
+app.get("/api/me", (req, res) => {
+  const token = readSessionToken(req);
+  const session = getSession(token);
+  if (!session) return res.json({ user: null });
+  const user = findUserById(session.userId);
+  if (!user) {
+    destroySession(token);
+    clearSessionCookie(res);
+    return res.json({ user: null });
+  }
+  res.json({ user: publicUser(user) });
+});
+
+app.post("/api/auth/register", (req, res) => {
+  try {
+    const { user, token } = registerUser(req.body || {});
+    setSessionCookie(res, token);
+    res.json({ ok: true, user });
+  } catch (error) {
+    res.status(400).json({ error: error.message || "注册失败" });
+  }
+});
+
+app.post("/api/auth/login", (req, res) => {
+  try {
+    const { user, token } = loginUser(req.body || {});
+    setSessionCookie(res, token);
+    res.json({ ok: true, user });
+  } catch (error) {
+    res.status(400).json({ error: error.message || "登录失败" });
+  }
+});
+
+app.post("/api/auth/logout", (req, res) => {
+  logoutUser(readSessionToken(req), res);
+  res.json({ ok: true });
+});
+
+app.get("/api/setup", requireAuth, (req, res) => {
+  const config = getUserConfig(req.user.id);
   const caps = capabilityStatus(config);
   res.json({
     configured: caps.bananaReady,
@@ -51,18 +111,9 @@ app.get("/api/setup", (_req, res) => {
   });
 });
 
-app.post("/api/setup", (req, res) => {
+app.post("/api/setup", requireAuth, (req, res) => {
   try {
-    const body = req.body || {};
-    const next = saveConfig({
-      bananaBaseUrl: body.bananaBaseUrl,
-      bananaApiKey: body.bananaApiKey,
-      jimengAccessKey: body.jimengAccessKey,
-      jimengSecretKey: body.jimengSecretKey,
-      chatModel: body.chatModel,
-      imageModel: body.imageModel,
-      videoModel: body.videoModel,
-    });
+    const next = saveUserConfig(req.user.id, req.body || {});
     const caps = capabilityStatus(next);
     res.json({
       ok: true,
@@ -76,11 +127,20 @@ app.post("/api/setup", (req, res) => {
   }
 });
 
-function requireBanana(res) {
-  const config = getConfig();
+app.get("/api/shots", requireAuth, (req, res) => {
+  res.json({ shots: getUserShots(req.user.id) });
+});
+
+app.put("/api/shots", requireAuth, (req, res) => {
+  const shots = saveUserShots(req.user.id, req.body?.shots || []);
+  res.json({ shots });
+});
+
+function requireBanana(req, res) {
+  const config = getUserConfig(req.user.id);
   if (!hasBananaKey(config)) {
     res.status(400).json({
-      error: "请先连接 147AI API 令牌",
+      error: "请先连接你的 147AI API 令牌",
       code: "SETUP_REQUIRED",
     });
     return null;
@@ -88,13 +148,12 @@ function requireBanana(res) {
   return config;
 }
 
-app.post("/api/module/analyze", async (req, res) => {
+app.post("/api/module/analyze", requireAuth, async (req, res) => {
   try {
-    const config = requireBanana(res);
+    const config = requireBanana(req, res);
     if (!config) return;
     const idea = String(req.body?.idea || "").trim();
     if (!idea) return res.status(400).json({ error: "请输入要分析的素材/想法" });
-
     const { text } = await chatCompletion(config, {
       system:
         "你是影视前期分析顾问。请用简洁中文输出：1) 画面可行性 2) 风险点 3) 建议镜头结构 4) 风格关键词。不要废话。",
@@ -106,14 +165,13 @@ app.post("/api/module/analyze", async (req, res) => {
   }
 });
 
-app.post("/api/module/plan", async (req, res) => {
+app.post("/api/module/plan", requireAuth, async (req, res) => {
   try {
-    const config = requireBanana(res);
+    const config = requireBanana(req, res);
     if (!config) return;
     const idea = String(req.body?.idea || "").trim();
     const analysis = String(req.body?.analysis || "").trim();
     if (!idea) return res.status(400).json({ error: "请输入需求" });
-
     const { text } = await chatCompletion(config, {
       system:
         "你是制片沟通顾问。输出可执行方案：目标成片、镜头拆解、资产清单、生成顺序、备选方案。中文，条目清晰。",
@@ -125,14 +183,13 @@ app.post("/api/module/plan", async (req, res) => {
   }
 });
 
-app.post("/api/module/assets", async (req, res) => {
+app.post("/api/module/assets", requireAuth, async (req, res) => {
   try {
-    const config = requireBanana(res);
+    const config = requireBanana(req, res);
     if (!config) return;
     const prompt = String(req.body?.prompt || "").trim();
     const aspectRatio = req.body?.aspectRatio || "16:9";
     if (!prompt) return res.status(400).json({ error: "请输入资产/参考图提示词" });
-
     const result = await generateImage(config, { prompt, aspectRatio });
     res.json({ module: "assets", ...result });
   } catch (error) {
@@ -140,15 +197,14 @@ app.post("/api/module/assets", async (req, res) => {
   }
 });
 
-app.post("/api/module/prompt", async (req, res) => {
+app.post("/api/module/prompt", requireAuth, async (req, res) => {
   try {
-    const config = requireBanana(res);
+    const config = requireBanana(req, res);
     if (!config) return;
     const idea = String(req.body?.idea || "").trim();
     const plan = String(req.body?.plan || "").trim();
     const analysis = String(req.body?.analysis || "").trim();
     if (!idea) return res.status(400).json({ error: "请输入需求" });
-
     const { text } = await chatCompletion(config, {
       system:
         "你是 AI 视频提示词工程师。输出两段：IMAGE_PROMPT 与 VIDEO_PROMPT。要求电影感、可直接用于生成，不要解释。",
@@ -160,9 +216,9 @@ app.post("/api/module/prompt", async (req, res) => {
   }
 });
 
-app.post("/api/module/generate", async (req, res) => {
+app.post("/api/module/generate", requireAuth, async (req, res) => {
   try {
-    const config = getConfig();
+    const config = getUserConfig(req.user.id);
     const {
       prompt,
       provider = "banana",
@@ -171,13 +227,12 @@ app.post("/api/module/generate", async (req, res) => {
       referenceImage,
       referenceImageUrl,
     } = req.body || {};
-
     if (!prompt) return res.status(400).json({ error: "缺少视频提示词" });
 
     if (provider === "jimeng") {
       if (!hasJimengKeys(config)) {
         return res.status(400).json({
-          error: "请先连接即梦 / 火山 AK/SK",
+          error: "请先连接你的即梦 / 火山 AK/SK",
           code: "JIMENG_SETUP_REQUIRED",
         });
       }
@@ -192,7 +247,7 @@ app.post("/api/module/generate", async (req, res) => {
 
     if (!hasBananaKey(config)) {
       return res.status(400).json({
-        error: "请先连接 147AI API 令牌",
+        error: "请先连接你的 147AI API 令牌",
         code: "SETUP_REQUIRED",
       });
     }
@@ -210,20 +265,16 @@ app.post("/api/module/generate", async (req, res) => {
   }
 });
 
-app.get("/api/module/generate/:taskId", async (req, res) => {
+app.get("/api/module/generate/:taskId", requireAuth, async (req, res) => {
   try {
-    const config = getConfig();
+    const config = getUserConfig(req.user.id);
     const provider = String(req.query.provider || "banana");
     if (provider === "jimeng") {
-      if (!hasJimengKeys(config)) {
-        return res.status(400).json({ error: "即梦密钥未配置" });
-      }
+      if (!hasJimengKeys(config)) return res.status(400).json({ error: "即梦密钥未配置" });
       const result = await getJimengResult(config, req.params.taskId);
       return res.json({ provider: "jimeng", ...result });
     }
-    if (!hasBananaKey(config)) {
-      return res.status(400).json({ error: "147AI 未配置" });
-    }
+    if (!hasBananaKey(config)) return res.status(400).json({ error: "147AI 未配置" });
     const result = await getVideoStatus(config, req.params.taskId);
     const videoUrl = resolveVideoUrl(config, result);
     res.json({ provider: "banana", ...result, videoUrl });

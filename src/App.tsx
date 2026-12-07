@@ -1,7 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   SetupStatus,
+  User,
+  fetchMe,
   fetchSetup,
+  fetchShots,
+  logout,
   pollGenerate,
   runAnalyze,
   runAssets,
@@ -9,7 +13,9 @@ import {
   runPlan,
   runPrompt,
   saveSetup,
+  saveShots,
 } from "./api";
+import { AuthScreen } from "./AuthScreen";
 import { SetupModal } from "./SetupModal";
 
 type ModuleId = "analyze" | "plan" | "assets" | "prompt" | "generate";
@@ -73,6 +79,8 @@ function createShot(index: number): Shot {
 }
 
 export default function App() {
+  const [bootstrapping, setBootstrapping] = useState(true);
+  const [user, setUser] = useState<User | null>(null);
   const [setup, setSetup] = useState<SetupStatus>(DEFAULT_SETUP);
   const [showSetup, setShowSetup] = useState(false);
   const [active, setActive] = useState<ModuleId>("plan");
@@ -86,13 +94,39 @@ export default function App() {
   const [toast, setToast] = useState("");
   const [draft, setDraft] = useState("直接生成一条雨夜街道");
   const [showLogs, setShowLogs] = useState(false);
+  const persistReady = useRef(false);
 
-  const shot = shots[shotIndex];
+  const shot = shots[shotIndex] || shots[0];
+
+  async function bootstrap() {
+    setBootstrapping(true);
+    try {
+      const me = await fetchMe();
+      setUser(me.user);
+      if (!me.user) {
+        setBootstrapping(false);
+        return;
+      }
+      const [status, shotRes] = await Promise.all([fetchSetup(), fetchShots<Shot>()]);
+      setSetup(status);
+      if (shotRes.shots?.length) {
+        setShotList(shotRes.shots);
+        setShotIndex(0);
+      } else {
+        const initial = [createShot(1)];
+        setShotList(initial);
+        await saveShots(initial);
+      }
+      persistReady.current = true;
+    } catch {
+      setUser(null);
+    } finally {
+      setBootstrapping(false);
+    }
+  }
 
   useEffect(() => {
-    fetchSetup()
-      .then(setSetup)
-      .catch(() => undefined);
+    void bootstrap();
   }, []);
 
   useEffect(() => {
@@ -101,8 +135,16 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [toast]);
 
+  useEffect(() => {
+    if (!user || !persistReady.current) return;
+    const timer = window.setTimeout(() => {
+      void saveShots(shots).catch(() => undefined);
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [shots, user]);
+
   const recordedCount = useMemo(
-    () => shots.reduce((sum, s) => sum + Object.values(s.done).filter(Boolean).length, 0),
+    () => shots.reduce((sum, s) => sum + Object.values(s.done || {}).filter(Boolean).length, 0),
     [shots],
   );
 
@@ -126,7 +168,16 @@ export default function App() {
     await saveSetup(values);
     await refreshSetup();
     setShowSetup(false);
-    setToast("API 已连接，模块可直接调用");
+    setToast("你的 API 已保存，仅当前账号可用");
+  }
+
+  async function handleLogout() {
+    await logout();
+    persistReady.current = false;
+    setUser(null);
+    setSetup(DEFAULT_SETUP);
+    setShotList([createShot(1)]);
+    setShotIndex(0);
   }
 
   function ensureCap(need: "chat" | "image" | "video") {
@@ -135,7 +186,7 @@ export default function App() {
       need === "chat" ? caps.chat : need === "image" ? caps.image : caps.video || setup.jimengReady;
     if (!ok) {
       setShowSetup(true);
-      setError("请先连接对应 API 令牌后再运行此模块");
+      setError("请先连接你自己的 API 令牌后再运行此模块");
       return false;
     }
     return true;
@@ -220,13 +271,31 @@ export default function App() {
       }
     } catch (err) {
       const code = (err as { code?: string })?.code;
-      if (code === "SETUP_REQUIRED" || code === "JIMENG_SETUP_REQUIRED") {
-        setShowSetup(true);
+      if (code === "SETUP_REQUIRED" || code === "JIMENG_SETUP_REQUIRED") setShowSetup(true);
+      if (code === "UNAUTHORIZED") {
+        setUser(null);
+        setError("登录已失效，请重新登录");
+        return;
       }
       setError(err instanceof Error ? err.message : "模块执行失败");
     } finally {
       setBusy("");
     }
+  }
+
+  if (bootstrapping) {
+    return (
+      <div className="auth-shell">
+        <div className="auth-card">
+          <div className="auth-brand">PRODUCTION DESK</div>
+          <h1>正在加载工作台…</h1>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <AuthScreen onSuccess={() => void bootstrap()} />;
   }
 
   const activeMeta = MODULES.find((m) => m.id === active)!;
@@ -241,14 +310,20 @@ export default function App() {
         </div>
         <h1 className="desk-title">IDEA BUILDER</h1>
         <div className="desk-nav">
+          <span className="user-chip" title={user.email}>
+            {user.name || user.email}
+          </span>
           <button className="nav-btn active" type="button">
             操作台
           </button>
           <button className="nav-btn" type="button" onClick={() => setShowSetup(true)}>
             工具设置
           </button>
-          <button className="nav-btn" type="button" onClick={() => setShowLogs((v) => !v)}>
+          <button className="nav-btn" type="button" onClick={() => setShowLogs(true)}>
             输出记录
+          </button>
+          <button className="nav-btn" type="button" onClick={() => void handleLogout()}>
+            退出
           </button>
         </div>
       </header>
@@ -290,7 +365,7 @@ export default function App() {
         <div className="module-row">
           {MODULES.map((mod) => {
             const isActive = active === mod.id;
-            const done = Boolean(shot?.done[mod.id]);
+            const done = Boolean(shot?.done?.[mod.id]);
             const ready =
               mod.need === "chat"
                 ? caps.chat
@@ -305,10 +380,8 @@ export default function App() {
                 onClick={() => {
                   setActive(mod.id);
                   setError("");
-                  if (mod.id === "analyze") setDraft(shot.idea);
-                  if (mod.id === "plan") setDraft(shot.idea);
+                  if (mod.id === "analyze" || mod.id === "plan" || mod.id === "prompt") setDraft(shot.idea);
                   if (mod.id === "assets") setDraft(shot.assetPrompt || shot.idea);
-                  if (mod.id === "prompt") setDraft(shot.idea);
                   if (mod.id === "generate") setDraft(shot.videoPrompt || shot.promptText || shot.idea);
                 }}
               >
@@ -347,7 +420,7 @@ export default function App() {
           </div>
 
           <div className="api-panel">
-            <div className="api-title">内部 Agent / 147AI</div>
+            <div className="api-title">我的 Agent / 147AI（仅当前账号）</div>
             <div className="api-rows">
               <span className={caps.chat ? "on" : "off"}>对话：{caps.chat ? "Token 已配置" : "未配置"}</span>
               <span className={caps.image ? "on" : "off"}>图片编辑：{caps.image ? "Token 已配置" : "未配置"}</span>
@@ -356,7 +429,7 @@ export default function App() {
               </span>
             </div>
             <button className="link-btn" type="button" onClick={() => setShowSetup(true)}>
-              ▶ 连接 147AI API 令牌
+              ▶ 连接我的 147AI API 令牌
             </button>
           </div>
 
@@ -364,7 +437,11 @@ export default function App() {
             <div className="row-2 gen-opts">
               <div className="field">
                 <label htmlFor="provider">视频通道</label>
-                <select id="provider" value={provider} onChange={(e) => setProvider(e.target.value as "banana" | "jimeng")}>
+                <select
+                  id="provider"
+                  value={provider}
+                  onChange={(e) => setProvider(e.target.value as "banana" | "jimeng")}
+                >
                   <option value="banana">147AI / Seedance</option>
                   <option value="jimeng">即梦 / 火山（预留）</option>
                 </select>
@@ -399,7 +476,7 @@ export default function App() {
           </div>
 
           <div className="actions">
-            <button className="btn btn-primary" type="button" disabled={!!busy} onClick={runActiveModule}>
+            <button className="btn btn-primary" type="button" disabled={!!busy} onClick={() => void runActiveModule()}>
               运行 {activeMeta.en}
             </button>
             {active !== "analyze" ? (
@@ -456,17 +533,15 @@ export default function App() {
             <button type="button" className="side-link" onClick={() => setShowSetup(true)}>
               工具配置入口
             </button>
-            <p className="side-note">模块之间会自动承接上游输出：分析 → 方案 → 资产 → 提示词 → 生成。</p>
+            <p className="side-note">
+              账号 {user.email} 的密钥与镜头数据相互隔离。模块输出会自动承接：分析 → 方案 → 资产 → 提示词 →
+              生成。
+            </p>
             <button
               type="button"
               className="btn btn-ghost"
               onClick={() => {
-                const blob = [
-                  shot.analyze,
-                  shot.plan,
-                  shot.promptText,
-                  shot.videoPrompt,
-                ]
+                const blob = [shot.analyze, shot.plan, shot.promptText, shot.videoPrompt]
                   .filter(Boolean)
                   .join("\n\n---\n\n");
                 void navigator.clipboard.writeText(blob || "暂无内容");
@@ -486,16 +561,16 @@ export default function App() {
         <div className="modal-backdrop" onClick={() => setShowLogs(false)}>
           <div className="modal logs-modal" onClick={(e) => e.stopPropagation()}>
             <h2>输出记录</h2>
-            <p>当前与其他镜头的模块结果。</p>
+            <p>仅显示你账号下的镜头结果。</p>
             <div className="logs-list">
               {shots.map((s) => (
                 <div key={s.id} className="log-item">
                   <strong>{s.name}</strong>
-                  <div>ANALYZE：{s.done.analyze ? "完成" : "未完成"}</div>
-                  <div>PLAN：{s.done.plan ? "完成" : "未完成"}</div>
-                  <div>ASSETS：{s.done.assets ? "完成" : "未完成"}</div>
-                  <div>PROMPT：{s.done.prompt ? "完成" : "未完成"}</div>
-                  <div>GENERATE：{s.done.generate ? "完成" : "未完成"}</div>
+                  <div>ANALYZE：{s.done?.analyze ? "完成" : "未完成"}</div>
+                  <div>PLAN：{s.done?.plan ? "完成" : "未完成"}</div>
+                  <div>ASSETS：{s.done?.assets ? "完成" : "未完成"}</div>
+                  <div>PROMPT：{s.done?.prompt ? "完成" : "未完成"}</div>
+                  <div>GENERATE：{s.done?.generate ? "完成" : "未完成"}</div>
                 </div>
               ))}
             </div>

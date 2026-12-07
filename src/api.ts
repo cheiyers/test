@@ -6,6 +6,13 @@ export type Capabilities = {
   jimengReady: boolean;
 };
 
+export type User = {
+  id: string;
+  email: string;
+  name: string;
+  createdAt?: string;
+};
+
 export type SetupStatus = {
   configured: boolean;
   bananaReady: boolean;
@@ -22,6 +29,7 @@ export type SetupStatus = {
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
+    credentials: "include",
     headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
     ...init,
   });
@@ -36,6 +44,28 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return json as T;
 }
 
+export function fetchMe() {
+  return request<{ user: User | null }>("/api/me");
+}
+
+export function register(email: string, password: string, name?: string) {
+  return request<{ ok: boolean; user: User }>("/api/auth/register", {
+    method: "POST",
+    body: JSON.stringify({ email, password, name }),
+  });
+}
+
+export function login(email: string, password: string) {
+  return request<{ ok: boolean; user: User }>("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ email, password }),
+  });
+}
+
+export function logout() {
+  return request<{ ok: boolean }>("/api/auth/logout", { method: "POST", body: "{}" });
+}
+
 export function fetchSetup() {
   return request<SetupStatus>("/api/setup");
 }
@@ -48,6 +78,17 @@ export function saveSetup(body: Record<string, string>) {
     jimengReady: boolean;
     capabilities: Capabilities;
   }>("/api/setup", { method: "POST", body: JSON.stringify(body) });
+}
+
+export function fetchShots<T = unknown>() {
+  return request<{ shots: T[] }>("/api/shots");
+}
+
+export function saveShots<T = unknown>(shots: T[]) {
+  return request<{ shots: T[] }>("/api/shots", {
+    method: "PUT",
+    body: JSON.stringify({ shots }),
+  });
 }
 
 export function runAnalyze(idea: string) {
