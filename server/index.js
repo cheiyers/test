@@ -20,10 +20,9 @@ import {
   getSession,
   getUserConfig,
   getUserShots,
-  hasBananaKey,
-  hasJimengKeys,
-  maskSecret,
+  publicConfig,
   publicUser,
+  resolveModuleRuntime,
   saveUserConfig,
   saveUserShots,
 } from "./store.js";
@@ -42,17 +41,37 @@ const isProd = process.env.NODE_ENV === "production";
 const port = Number(process.env.PORT || 8787);
 
 const app = express();
-app.use(
-  cors({
-    origin: true,
-    credentials: true,
-  }),
-);
+app.use(cors({ origin: true, credentials: true }));
 app.use(cookieParser());
 app.use(express.json({ limit: "25mb" }));
 
+function toBananaConfig(runtime) {
+  return {
+    bananaBaseUrl: runtime.bananaBaseUrl,
+    bananaApiKey: runtime.bananaApiKey,
+    chatModel: runtime.chatModel || runtime.model,
+    imageModel: runtime.imageModel || runtime.model,
+    videoModel: runtime.videoModel || runtime.model,
+  };
+}
+
+function requireModule(req, res, moduleId) {
+  const config = getUserConfig(req.user.id);
+  const runtime = resolveModuleRuntime(config, moduleId);
+  if (!runtime.ready) {
+    res.status(400).json({
+      error: `请先为 ${moduleId.toUpperCase()} 模块配置可用的网站 API`,
+      code: "SETUP_REQUIRED",
+      module: moduleId,
+      provider: runtime.provider,
+    });
+    return null;
+  }
+  return { config, runtime };
+}
+
 app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, service: "production-desk", auth: true });
+  res.json({ ok: true, service: "production-desk", auth: true, perModuleApis: true });
 });
 
 app.get("/api/me", (req, res) => {
@@ -96,18 +115,23 @@ app.post("/api/auth/logout", (req, res) => {
 app.get("/api/setup", requireAuth, (req, res) => {
   const config = getUserConfig(req.user.id);
   const caps = capabilityStatus(config);
+  const pub = publicConfig(config);
   res.json({
-    configured: caps.bananaReady,
+    configured: caps.bananaReady || caps.customReady || caps.jimengReady,
     bananaReady: caps.bananaReady,
     jimengReady: caps.jimengReady,
+    customReady: caps.customReady,
     capabilities: caps,
-    bananaBaseUrl: config.bananaBaseUrl,
-    bananaApiKey: maskSecret(config.bananaApiKey),
-    jimengAccessKey: maskSecret(config.jimengAccessKey),
-    jimengSecretKey: maskSecret(config.jimengSecretKey),
-    chatModel: config.chatModel,
-    imageModel: config.imageModel,
-    videoModel: config.videoModel,
+    providers: pub.providers,
+    moduleBindings: pub.moduleBindings,
+    // legacy mirrors for older UI bits
+    bananaBaseUrl: pub.providers.banana.baseUrl,
+    bananaApiKey: pub.providers.banana.apiKey,
+    jimengAccessKey: pub.providers.jimeng.accessKey,
+    jimengSecretKey: pub.providers.jimeng.secretKey,
+    chatModel: pub.providers.banana.chatModel,
+    imageModel: pub.providers.banana.imageModel,
+    videoModel: pub.providers.banana.videoModel,
   });
 });
 
@@ -117,10 +141,12 @@ app.post("/api/setup", requireAuth, (req, res) => {
     const caps = capabilityStatus(next);
     res.json({
       ok: true,
-      configured: caps.bananaReady,
+      configured: caps.bananaReady || caps.customReady || caps.jimengReady,
       bananaReady: caps.bananaReady,
       jimengReady: caps.jimengReady,
+      customReady: caps.customReady,
       capabilities: caps,
+      moduleBindings: next.moduleBindings,
     });
   } catch (error) {
     res.status(400).json({ error: error.message || "保存配置失败" });
@@ -136,30 +162,18 @@ app.put("/api/shots", requireAuth, (req, res) => {
   res.json({ shots });
 });
 
-function requireBanana(req, res) {
-  const config = getUserConfig(req.user.id);
-  if (!hasBananaKey(config)) {
-    res.status(400).json({
-      error: "请先连接你的 147AI API 令牌",
-      code: "SETUP_REQUIRED",
-    });
-    return null;
-  }
-  return config;
-}
-
 app.post("/api/module/analyze", requireAuth, async (req, res) => {
   try {
-    const config = requireBanana(req, res);
-    if (!config) return;
+    const ctx = requireModule(req, res, "analyze");
+    if (!ctx) return;
     const idea = String(req.body?.idea || "").trim();
     if (!idea) return res.status(400).json({ error: "请输入要分析的素材/想法" });
-    const { text } = await chatCompletion(config, {
+    const { text } = await chatCompletion(toBananaConfig(ctx.runtime), {
       system:
         "你是影视前期分析顾问。请用简洁中文输出：1) 画面可行性 2) 风险点 3) 建议镜头结构 4) 风格关键词。不要废话。",
       user: `请分析这个创作想法：\n${idea}`,
     });
-    res.json({ module: "analyze", output: text });
+    res.json({ module: "analyze", provider: ctx.runtime.provider, output: text });
   } catch (error) {
     res.status(502).json({ error: error.message || "ANALYZE 失败" });
   }
@@ -167,17 +181,17 @@ app.post("/api/module/analyze", requireAuth, async (req, res) => {
 
 app.post("/api/module/plan", requireAuth, async (req, res) => {
   try {
-    const config = requireBanana(req, res);
-    if (!config) return;
+    const ctx = requireModule(req, res, "plan");
+    if (!ctx) return;
     const idea = String(req.body?.idea || "").trim();
     const analysis = String(req.body?.analysis || "").trim();
     if (!idea) return res.status(400).json({ error: "请输入需求" });
-    const { text } = await chatCompletion(config, {
+    const { text } = await chatCompletion(toBananaConfig(ctx.runtime), {
       system:
         "你是制片沟通顾问。输出可执行方案：目标成片、镜头拆解、资产清单、生成顺序、备选方案。中文，条目清晰。",
       user: `创作想法：${idea}\n\n上游分析结果：\n${analysis || "（暂无）"}\n\n请给出沟通方案。`,
     });
-    res.json({ module: "plan", output: text });
+    res.json({ module: "plan", provider: ctx.runtime.provider, output: text });
   } catch (error) {
     res.status(502).json({ error: error.message || "PLAN 失败" });
   }
@@ -185,13 +199,13 @@ app.post("/api/module/plan", requireAuth, async (req, res) => {
 
 app.post("/api/module/assets", requireAuth, async (req, res) => {
   try {
-    const config = requireBanana(req, res);
-    if (!config) return;
+    const ctx = requireModule(req, res, "assets");
+    if (!ctx) return;
     const prompt = String(req.body?.prompt || "").trim();
     const aspectRatio = req.body?.aspectRatio || "16:9";
     if (!prompt) return res.status(400).json({ error: "请输入资产/参考图提示词" });
-    const result = await generateImage(config, { prompt, aspectRatio });
-    res.json({ module: "assets", ...result });
+    const result = await generateImage(toBananaConfig(ctx.runtime), { prompt, aspectRatio });
+    res.json({ module: "assets", provider: ctx.runtime.provider, ...result });
   } catch (error) {
     res.status(502).json({ error: error.message || "ASSETS 出图失败" });
   }
@@ -199,18 +213,18 @@ app.post("/api/module/assets", requireAuth, async (req, res) => {
 
 app.post("/api/module/prompt", requireAuth, async (req, res) => {
   try {
-    const config = requireBanana(req, res);
-    if (!config) return;
+    const ctx = requireModule(req, res, "prompt");
+    if (!ctx) return;
     const idea = String(req.body?.idea || "").trim();
     const plan = String(req.body?.plan || "").trim();
     const analysis = String(req.body?.analysis || "").trim();
     if (!idea) return res.status(400).json({ error: "请输入需求" });
-    const { text } = await chatCompletion(config, {
+    const { text } = await chatCompletion(toBananaConfig(ctx.runtime), {
       system:
         "你是 AI 视频提示词工程师。输出两段：IMAGE_PROMPT 与 VIDEO_PROMPT。要求电影感、可直接用于生成，不要解释。",
       user: `想法：${idea}\n分析：${analysis || "无"}\n方案：${plan || "无"}\n请输出最终提示词。`,
     });
-    res.json({ module: "prompt", output: text });
+    res.json({ module: "prompt", provider: ctx.runtime.provider, output: text });
   } catch (error) {
     res.status(502).json({ error: error.message || "PROMPT 失败" });
   }
@@ -218,10 +232,10 @@ app.post("/api/module/prompt", requireAuth, async (req, res) => {
 
 app.post("/api/module/generate", requireAuth, async (req, res) => {
   try {
-    const config = getUserConfig(req.user.id);
+    const ctx = requireModule(req, res, "generate");
+    if (!ctx) return;
     const {
       prompt,
-      provider = "banana",
       aspectRatio = "16:9",
       duration = 5,
       referenceImage,
@@ -229,37 +243,49 @@ app.post("/api/module/generate", requireAuth, async (req, res) => {
     } = req.body || {};
     if (!prompt) return res.status(400).json({ error: "缺少视频提示词" });
 
+    // Allow request override, else use module binding
+    const provider = req.body?.provider || ctx.runtime.provider;
+
     if (provider === "jimeng") {
-      if (!hasJimengKeys(config)) {
+      const jimengRuntime = resolveModuleRuntime(
+        {
+          ...ctx.config,
+          moduleBindings: {
+            ...ctx.config.moduleBindings,
+            generate: { provider: "jimeng", model: ctx.runtime.model },
+          },
+        },
+        "generate",
+      );
+      if (!jimengRuntime.ready) {
         return res.status(400).json({
-          error: "请先连接你的即梦 / 火山 AK/SK",
+          error: "请先为 GENERATE 配置即梦 / 火山 AK/SK",
           code: "JIMENG_SETUP_REQUIRED",
         });
       }
-      const result = await createJimengTask(config, {
-        prompt,
-        aspectRatio,
-        duration,
-        imageUrl: referenceImageUrl || referenceImage,
-      });
+      const result = await createJimengTask(
+        {
+          jimengAccessKey: jimengRuntime.jimengAccessKey,
+          jimengSecretKey: jimengRuntime.jimengSecretKey,
+        },
+        {
+          prompt,
+          aspectRatio,
+          duration,
+          imageUrl: referenceImageUrl || referenceImage,
+        },
+      );
       return res.json({ module: "generate", provider: "jimeng", ...result });
     }
 
-    if (!hasBananaKey(config)) {
-      return res.status(400).json({
-        error: "请先连接你的 147AI API 令牌",
-        code: "SETUP_REQUIRED",
-      });
-    }
-
-    const result = await createVideo(config, {
+    const result = await createVideo(toBananaConfig(ctx.runtime), {
       prompt,
       aspectRatio,
       duration,
       referenceImage,
       referenceImageUrl,
     });
-    res.json({ module: "generate", provider: "banana", ...result });
+    res.json({ module: "generate", provider: ctx.runtime.provider, ...result });
   } catch (error) {
     res.status(502).json({ error: error.message || "GENERATE 失败" });
   }
@@ -270,13 +296,42 @@ app.get("/api/module/generate/:taskId", requireAuth, async (req, res) => {
     const config = getUserConfig(req.user.id);
     const provider = String(req.query.provider || "banana");
     if (provider === "jimeng") {
-      if (!hasJimengKeys(config)) return res.status(400).json({ error: "即梦密钥未配置" });
-      const result = await getJimengResult(config, req.params.taskId);
+      const runtime = resolveModuleRuntime(
+        {
+          ...config,
+          moduleBindings: { ...config.moduleBindings, generate: { provider: "jimeng", model: "" } },
+        },
+        "generate",
+      );
+      if (!runtime.ready) return res.status(400).json({ error: "即梦密钥未配置" });
+      const result = await getJimengResult(
+        {
+          jimengAccessKey: runtime.jimengAccessKey,
+          jimengSecretKey: runtime.jimengSecretKey,
+        },
+        req.params.taskId,
+      );
       return res.json({ provider: "jimeng", ...result });
     }
-    if (!hasBananaKey(config)) return res.status(400).json({ error: "147AI 未配置" });
-    const result = await getVideoStatus(config, req.params.taskId);
-    const videoUrl = resolveVideoUrl(config, result);
+
+    const runtime = resolveModuleRuntime(config, "generate");
+    if (!runtime.ready && runtime.provider === "jimeng") {
+      // fall back to banana credentials if generate bound elsewhere but query asks banana
+    }
+    const bananaRuntime =
+      runtime.provider === "jimeng"
+        ? resolveModuleRuntime(
+            {
+              ...config,
+              moduleBindings: { ...config.moduleBindings, generate: { provider: "banana", model: "" } },
+            },
+            "generate",
+          )
+        : runtime;
+    if (!bananaRuntime.ready) return res.status(400).json({ error: "视频 API 未配置" });
+    const bananaConfig = toBananaConfig(bananaRuntime);
+    const result = await getVideoStatus(bananaConfig, req.params.taskId);
+    const videoUrl = resolveVideoUrl(bananaConfig, result);
     res.json({ provider: "banana", ...result, videoUrl });
   } catch (error) {
     res.status(502).json({ error: error.message || "查询生成任务失败" });

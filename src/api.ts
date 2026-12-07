@@ -4,6 +4,43 @@ export type Capabilities = {
   video: boolean;
   bananaReady: boolean;
   jimengReady: boolean;
+  customReady?: boolean;
+  modules?: Record<
+    string,
+    {
+      provider: string;
+      ready: boolean;
+      model?: string;
+    }
+  >;
+};
+
+export type ProviderName = "banana" | "jimeng" | "custom";
+
+export type ModuleBindings = Record<
+  "analyze" | "plan" | "assets" | "prompt" | "generate",
+  { provider: ProviderName; model: string }
+>;
+
+export type ProvidersPublic = {
+  banana: {
+    baseUrl: string;
+    apiKey: string;
+    chatModel: string;
+    imageModel: string;
+    videoModel: string;
+  };
+  jimeng: {
+    accessKey: string;
+    secretKey: string;
+  };
+  custom: {
+    baseUrl: string;
+    apiKey: string;
+    chatModel: string;
+    imageModel: string;
+    videoModel: string;
+  };
 };
 
 export type User = {
@@ -17,7 +54,10 @@ export type SetupStatus = {
   configured: boolean;
   bananaReady: boolean;
   jimengReady: boolean;
+  customReady?: boolean;
   capabilities: Capabilities;
+  providers: ProvidersPublic;
+  moduleBindings: ModuleBindings;
   bananaBaseUrl: string;
   bananaApiKey: string;
   jimengAccessKey: string;
@@ -70,13 +110,15 @@ export function fetchSetup() {
   return request<SetupStatus>("/api/setup");
 }
 
-export function saveSetup(body: Record<string, string>) {
+export function saveSetup(body: Record<string, unknown>) {
   return request<{
     ok: boolean;
     configured: boolean;
     bananaReady: boolean;
     jimengReady: boolean;
+    customReady?: boolean;
     capabilities: Capabilities;
+    moduleBindings: ModuleBindings;
   }>("/api/setup", { method: "POST", body: JSON.stringify(body) });
 }
 
@@ -92,28 +134,28 @@ export function saveShots<T = unknown>(shots: T[]) {
 }
 
 export function runAnalyze(idea: string) {
-  return request<{ output: string }>("/api/module/analyze", {
+  return request<{ output: string; provider?: string }>("/api/module/analyze", {
     method: "POST",
     body: JSON.stringify({ idea }),
   });
 }
 
 export function runPlan(idea: string, analysis: string) {
-  return request<{ output: string }>("/api/module/plan", {
+  return request<{ output: string; provider?: string }>("/api/module/plan", {
     method: "POST",
     body: JSON.stringify({ idea, analysis }),
   });
 }
 
 export function runAssets(prompt: string, aspectRatio: string) {
-  return request<{ imageUrl: string }>("/api/module/assets", {
+  return request<{ imageUrl: string; provider?: string }>("/api/module/assets", {
     method: "POST",
     body: JSON.stringify({ prompt, aspectRatio }),
   });
 }
 
 export function runPrompt(idea: string, analysis: string, plan: string) {
-  return request<{ output: string }>("/api/module/prompt", {
+  return request<{ output: string; provider?: string }>("/api/module/prompt", {
     method: "POST",
     body: JSON.stringify({ idea, analysis, plan }),
   });
@@ -121,7 +163,7 @@ export function runPrompt(idea: string, analysis: string, plan: string) {
 
 export function runGenerate(payload: {
   prompt: string;
-  provider: "banana" | "jimeng";
+  provider?: "banana" | "jimeng" | "custom";
   aspectRatio: string;
   duration: number;
   referenceImage?: string;
@@ -132,8 +174,9 @@ export function runGenerate(payload: {
   );
 }
 
-export function pollGenerate(taskId: string, provider: "banana" | "jimeng") {
+export function pollGenerate(taskId: string, provider: "banana" | "jimeng" | "custom") {
+  const q = provider === "custom" ? "banana" : provider;
   return request<{ status: string; progress?: number; videoUrl?: string }>(
-    `/api/module/generate/${encodeURIComponent(taskId)}?provider=${provider}`,
+    `/api/module/generate/${encodeURIComponent(taskId)}?provider=${q}`,
   );
 }

@@ -9,14 +9,33 @@ const usersPath = path.join(dataDir, "users.json");
 const sessionsPath = path.join(dataDir, "sessions.json");
 const secretPath = path.join(dataDir, "session.secret");
 
-const CONFIG_DEFAULTS = {
-  bananaBaseUrl: "https://api.147ai.cn",
-  bananaApiKey: "",
-  jimengAccessKey: "",
-  jimengSecretKey: "",
-  chatModel: "gpt-4o-mini",
-  imageModel: "gemini-2.5-flash-image-preview",
-  videoModel: "Seedance-2.0-fast-480p",
+const PROVIDER_DEFAULTS = {
+  banana: {
+    baseUrl: "https://api.147ai.cn",
+    apiKey: "",
+    chatModel: "gpt-4o-mini",
+    imageModel: "gemini-2.5-flash-image-preview",
+    videoModel: "Seedance-2.0-fast-480p",
+  },
+  jimeng: {
+    accessKey: "",
+    secretKey: "",
+  },
+  custom: {
+    baseUrl: "https://api.openai.com",
+    apiKey: "",
+    chatModel: "gpt-4o-mini",
+    imageModel: "gpt-image-1",
+    videoModel: "sora",
+  },
+};
+
+const MODULE_BINDING_DEFAULTS = {
+  analyze: { provider: "banana", model: "" },
+  plan: { provider: "banana", model: "" },
+  assets: { provider: "banana", model: "" },
+  prompt: { provider: "banana", model: "" },
+  generate: { provider: "banana", model: "" },
 };
 
 function ensureDir(dir) {
@@ -85,7 +104,7 @@ export function createUser({ email, passwordHash, salt, name }) {
   users.push(user);
   saveUsers(users);
   ensureDir(userDir(user.id));
-  writeJson(path.join(userDir(user.id), "config.json"), { ...CONFIG_DEFAULTS });
+  writeJson(path.join(userDir(user.id), "config.json"), defaultConfig());
   writeJson(path.join(userDir(user.id), "shots.json"), []);
   return publicUser(user);
 }
@@ -127,25 +146,122 @@ export function destroySession(token) {
   writeJson(sessionsPath, sessions);
 }
 
+function defaultConfig() {
+  return {
+    providers: {
+      banana: { ...PROVIDER_DEFAULTS.banana },
+      jimeng: { ...PROVIDER_DEFAULTS.jimeng },
+      custom: { ...PROVIDER_DEFAULTS.custom },
+    },
+    moduleBindings: {
+      analyze: { ...MODULE_BINDING_DEFAULTS.analyze },
+      plan: { ...MODULE_BINDING_DEFAULTS.plan },
+      assets: { ...MODULE_BINDING_DEFAULTS.assets },
+      prompt: { ...MODULE_BINDING_DEFAULTS.prompt },
+      generate: { ...MODULE_BINDING_DEFAULTS.generate },
+    },
+  };
+}
+
+function migrateLegacyConfig(raw) {
+  const base = defaultConfig();
+  if (!raw || typeof raw !== "object") return base;
+
+  // New shape
+  if (raw.providers || raw.moduleBindings) {
+    return {
+      providers: {
+        banana: { ...PROVIDER_DEFAULTS.banana, ...(raw.providers?.banana || {}) },
+        jimeng: { ...PROVIDER_DEFAULTS.jimeng, ...(raw.providers?.jimeng || {}) },
+        custom: { ...PROVIDER_DEFAULTS.custom, ...(raw.providers?.custom || {}) },
+      },
+      moduleBindings: {
+        analyze: { ...MODULE_BINDING_DEFAULTS.analyze, ...(raw.moduleBindings?.analyze || {}) },
+        plan: { ...MODULE_BINDING_DEFAULTS.plan, ...(raw.moduleBindings?.plan || {}) },
+        assets: { ...MODULE_BINDING_DEFAULTS.assets, ...(raw.moduleBindings?.assets || {}) },
+        prompt: { ...MODULE_BINDING_DEFAULTS.prompt, ...(raw.moduleBindings?.prompt || {}) },
+        generate: { ...MODULE_BINDING_DEFAULTS.generate, ...(raw.moduleBindings?.generate || {}) },
+      },
+    };
+  }
+
+  // Legacy flat shape
+  return {
+    providers: {
+      banana: {
+        ...PROVIDER_DEFAULTS.banana,
+        baseUrl: raw.bananaBaseUrl || PROVIDER_DEFAULTS.banana.baseUrl,
+        apiKey: raw.bananaApiKey || "",
+        chatModel: raw.chatModel || PROVIDER_DEFAULTS.banana.chatModel,
+        imageModel: raw.imageModel || PROVIDER_DEFAULTS.banana.imageModel,
+        videoModel: raw.videoModel || PROVIDER_DEFAULTS.banana.videoModel,
+      },
+      jimeng: {
+        accessKey: raw.jimengAccessKey || "",
+        secretKey: raw.jimengSecretKey || "",
+      },
+      custom: { ...PROVIDER_DEFAULTS.custom },
+    },
+    moduleBindings: { ...MODULE_BINDING_DEFAULTS },
+  };
+}
+
 export function getUserConfig(userId) {
   const file = path.join(userDir(userId), "config.json");
-  return { ...CONFIG_DEFAULTS, ...readJson(file, {}) };
+  return migrateLegacyConfig(readJson(file, {}));
+}
+
+function isMasked(value) {
+  const v = String(value || "");
+  return v === "" || v.includes("•") || v.includes("*");
 }
 
 export function saveUserConfig(userId, partial = {}) {
   const current = getUserConfig(userId);
-  const next = { ...current };
-  for (const key of Object.keys(CONFIG_DEFAULTS)) {
-    if (partial[key] === undefined || partial[key] === null) continue;
-    const value = String(partial[key]).trim();
-    if (
-      (key === "bananaApiKey" || key === "jimengAccessKey" || key === "jimengSecretKey") &&
-      (value === "" || value.includes("•") || value.includes("*"))
-    ) {
-      continue;
+  const next = structuredClone(current);
+
+  // Accept nested providers / moduleBindings
+  if (partial.providers) {
+    for (const name of ["banana", "jimeng", "custom"]) {
+      const incoming = partial.providers[name];
+      if (!incoming || typeof incoming !== "object") continue;
+      for (const [key, value] of Object.entries(incoming)) {
+        if (value === undefined || value === null) continue;
+        const str = String(value).trim();
+        if ((key === "apiKey" || key === "accessKey" || key === "secretKey") && isMasked(str)) {
+          continue;
+        }
+        next.providers[name][key] = str;
+      }
     }
-    next[key] = value;
   }
+
+  if (partial.moduleBindings) {
+    for (const mod of Object.keys(MODULE_BINDING_DEFAULTS)) {
+      const incoming = partial.moduleBindings[mod];
+      if (!incoming || typeof incoming !== "object") continue;
+      if (incoming.provider) next.moduleBindings[mod].provider = String(incoming.provider);
+      if (incoming.model !== undefined) next.moduleBindings[mod].model = String(incoming.model || "");
+    }
+  }
+
+  // Backward-compatible flat fields
+  const flatMap = {
+    bananaBaseUrl: ["banana", "baseUrl"],
+    bananaApiKey: ["banana", "apiKey"],
+    chatModel: ["banana", "chatModel"],
+    imageModel: ["banana", "imageModel"],
+    videoModel: ["banana", "videoModel"],
+    jimengAccessKey: ["jimeng", "accessKey"],
+    jimengSecretKey: ["jimeng", "secretKey"],
+  };
+  for (const [flat, [provider, key]] of Object.entries(flatMap)) {
+    if (partial[flat] === undefined || partial[flat] === null) continue;
+    const str = String(partial[flat]).trim();
+    if ((key === "apiKey" || key === "accessKey" || key === "secretKey") && isMasked(str)) continue;
+    next.providers[provider][key] = str;
+  }
+
   writeJson(path.join(userDir(userId), "config.json"), next);
   return next;
 }
@@ -159,23 +275,74 @@ export function saveUserShots(userId, shots) {
   return getUserShots(userId);
 }
 
-export function hasBananaKey(config) {
-  return Boolean(config?.bananaApiKey && config.bananaApiKey.startsWith("sk-"));
+export function providerReady(name, providers) {
+  if (name === "banana") {
+    return Boolean(providers?.banana?.apiKey && String(providers.banana.apiKey).startsWith("sk-"));
+  }
+  if (name === "custom") {
+    return Boolean(providers?.custom?.apiKey && providers?.custom?.baseUrl);
+  }
+  if (name === "jimeng") {
+    return Boolean(providers?.jimeng?.accessKey && providers?.jimeng?.secretKey);
+  }
+  return false;
 }
 
-export function hasJimengKeys(config) {
-  return Boolean(config?.jimengAccessKey && config?.jimengSecretKey);
+export function resolveModuleRuntime(config, moduleId) {
+  const binding = config.moduleBindings?.[moduleId] || MODULE_BINDING_DEFAULTS[moduleId];
+  const providerName = binding?.provider || "banana";
+  const providers = config.providers || defaultConfig().providers;
+
+  if (providerName === "jimeng") {
+    return {
+      moduleId,
+      provider: "jimeng",
+      ready: providerReady("jimeng", providers),
+      jimengAccessKey: providers.jimeng.accessKey,
+      jimengSecretKey: providers.jimeng.secretKey,
+      model: binding.model || "",
+    };
+  }
+
+  const source = providerName === "custom" ? providers.custom : providers.banana;
+  const kindDefault =
+    moduleId === "assets"
+      ? source.imageModel
+      : moduleId === "generate"
+        ? source.videoModel
+        : source.chatModel;
+
+  return {
+    moduleId,
+    provider: providerName === "custom" ? "custom" : "banana",
+    ready: providerReady(providerName === "custom" ? "custom" : "banana", providers),
+    bananaBaseUrl: source.baseUrl,
+    bananaApiKey: source.apiKey,
+    chatModel: binding.model || source.chatModel,
+    imageModel: binding.model || source.imageModel,
+    videoModel: binding.model || source.videoModel,
+    model: binding.model || kindDefault,
+  };
 }
 
 export function capabilityStatus(config) {
-  const banana = hasBananaKey(config);
-  const jimeng = hasJimengKeys(config);
+  const modules = {};
+  for (const mod of Object.keys(MODULE_BINDING_DEFAULTS)) {
+    const runtime = resolveModuleRuntime(config, mod);
+    modules[mod] = {
+      provider: runtime.provider,
+      ready: runtime.ready,
+      model: runtime.model || "",
+    };
+  }
   return {
-    chat: banana,
-    image: banana,
-    video: banana || jimeng,
-    bananaReady: banana,
-    jimengReady: jimeng,
+    chat: modules.analyze.ready || modules.plan.ready || modules.prompt.ready,
+    image: modules.assets.ready,
+    video: modules.generate.ready,
+    bananaReady: providerReady("banana", config.providers),
+    jimengReady: providerReady("jimeng", config.providers),
+    customReady: providerReady("custom", config.providers),
+    modules,
   };
 }
 
@@ -185,4 +352,30 @@ export function maskSecret(value = "") {
   return `${value.slice(0, 4)}${"•".repeat(Math.min(value.length - 8, 16))}${value.slice(-4)}`;
 }
 
-export { CONFIG_DEFAULTS };
+export function publicConfig(config) {
+  return {
+    providers: {
+      banana: {
+        baseUrl: config.providers.banana.baseUrl,
+        apiKey: maskSecret(config.providers.banana.apiKey),
+        chatModel: config.providers.banana.chatModel,
+        imageModel: config.providers.banana.imageModel,
+        videoModel: config.providers.banana.videoModel,
+      },
+      jimeng: {
+        accessKey: maskSecret(config.providers.jimeng.accessKey),
+        secretKey: maskSecret(config.providers.jimeng.secretKey),
+      },
+      custom: {
+        baseUrl: config.providers.custom.baseUrl,
+        apiKey: maskSecret(config.providers.custom.apiKey),
+        chatModel: config.providers.custom.chatModel,
+        imageModel: config.providers.custom.imageModel,
+        videoModel: config.providers.custom.videoModel,
+      },
+    },
+    moduleBindings: config.moduleBindings,
+  };
+}
+
+export { PROVIDER_DEFAULTS, MODULE_BINDING_DEFAULTS };

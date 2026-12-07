@@ -54,7 +54,46 @@ const DEFAULT_SETUP: SetupStatus = {
   configured: false,
   bananaReady: false,
   jimengReady: false,
-  capabilities: { chat: false, image: false, video: false, bananaReady: false, jimengReady: false },
+  customReady: false,
+  capabilities: {
+    chat: false,
+    image: false,
+    video: false,
+    bananaReady: false,
+    jimengReady: false,
+    customReady: false,
+    modules: {
+      analyze: { provider: "banana", ready: false },
+      plan: { provider: "banana", ready: false },
+      assets: { provider: "banana", ready: false },
+      prompt: { provider: "banana", ready: false },
+      generate: { provider: "banana", ready: false },
+    },
+  },
+  providers: {
+    banana: {
+      baseUrl: "https://api.147ai.cn",
+      apiKey: "",
+      chatModel: "gpt-4o-mini",
+      imageModel: "gemini-2.5-flash-image-preview",
+      videoModel: "Seedance-2.0-fast-480p",
+    },
+    jimeng: { accessKey: "", secretKey: "" },
+    custom: {
+      baseUrl: "https://api.openai.com",
+      apiKey: "",
+      chatModel: "gpt-4o-mini",
+      imageModel: "gpt-image-1",
+      videoModel: "sora",
+    },
+  },
+  moduleBindings: {
+    analyze: { provider: "banana", model: "" },
+    plan: { provider: "banana", model: "" },
+    assets: { provider: "banana", model: "" },
+    prompt: { provider: "banana", model: "" },
+    generate: { provider: "banana", model: "" },
+  },
   bananaBaseUrl: "https://api.147ai.cn",
   bananaApiKey: "",
   jimengAccessKey: "",
@@ -63,6 +102,12 @@ const DEFAULT_SETUP: SetupStatus = {
   imageModel: "gemini-2.5-flash-image-preview",
   videoModel: "Seedance-2.0-fast-480p",
 };
+
+function providerLabel(name?: string) {
+  if (name === "jimeng") return "即梦";
+  if (name === "custom") return "自定义";
+  return "147AI";
+}
 
 function createShot(index: number): Shot {
   return {
@@ -88,7 +133,6 @@ export default function App() {
   const [shotIndex, setShotIndex] = useState(0);
   const [aspectRatio, setAspectRatio] = useState("16:9");
   const [duration, setDuration] = useState(5);
-  const [provider, setProvider] = useState<"banana" | "jimeng">("banana");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
@@ -164,11 +208,11 @@ export default function App() {
     return status;
   }
 
-  async function handleSaveSetup(values: Record<string, string>) {
+  async function handleSaveSetup(values: Record<string, unknown>) {
     await saveSetup(values);
     await refreshSetup();
     setShowSetup(false);
-    setToast("你的 API 已保存，仅当前账号可用");
+    setToast("模块 API 绑定已保存");
   }
 
   async function handleLogout() {
@@ -180,13 +224,11 @@ export default function App() {
     setShotIndex(0);
   }
 
-  function ensureCap(need: "chat" | "image" | "video") {
-    const caps = setup.capabilities || DEFAULT_SETUP.capabilities;
-    const ok =
-      need === "chat" ? caps.chat : need === "image" ? caps.image : caps.video || setup.jimengReady;
-    if (!ok) {
+  function ensureModuleReady(moduleId: ModuleId) {
+    const mod = setup.capabilities?.modules?.[moduleId];
+    if (!mod?.ready) {
       setShowSetup(true);
-      setError("请先连接你自己的 API 令牌后再运行此模块");
+      setError(`请先为 ${moduleId.toUpperCase()} 绑定可用的网站 API`);
       return false;
     }
     return true;
@@ -194,9 +236,8 @@ export default function App() {
 
   async function runActiveModule() {
     if (!shot) return;
-    const mod = MODULES.find((m) => m.id === active)!;
     setError("");
-    if (!ensureCap(mod.need)) return;
+    if (!ensureModuleReady(active)) return;
 
     try {
       if (active === "analyze") {
@@ -242,9 +283,13 @@ export default function App() {
       } else if (active === "generate") {
         setBusy("GENERATE 提交中…");
         const prompt = draft.trim() || shot.videoPrompt || shot.promptText || shot.idea;
+        const genProvider = (setup.moduleBindings?.generate?.provider || "banana") as
+          | "banana"
+          | "jimeng"
+          | "custom";
         const created = await runGenerate({
           prompt,
-          provider,
+          provider: genProvider,
           aspectRatio,
           duration,
           referenceImage: shot.assetImage,
@@ -253,7 +298,7 @@ export default function App() {
         setBusy("GENERATE 渲染中…");
         let videoUrl = "";
         for (let i = 0; i < 90; i += 1) {
-          const status = await pollGenerate(created.taskId, provider);
+          const status = await pollGenerate(created.taskId, genProvider);
           updateShot({ progress: status.progress || Math.min(95, 10 + i * 2) });
           if (["completed", "succeeded"].includes(status.status) && status.videoUrl) {
             videoUrl = status.videoUrl;
@@ -366,12 +411,8 @@ export default function App() {
           {MODULES.map((mod) => {
             const isActive = active === mod.id;
             const done = Boolean(shot?.done?.[mod.id]);
-            const ready =
-              mod.need === "chat"
-                ? caps.chat
-                : mod.need === "image"
-                  ? caps.image
-                  : caps.video || setup.jimengReady;
+            const modCap = caps.modules?.[mod.id];
+            const ready = Boolean(modCap?.ready);
             return (
               <button
                 key={mod.id}
@@ -392,6 +433,7 @@ export default function App() {
                 <div className="module-tags">
                   {isActive ? <span className="tag">使用中</span> : null}
                   {done ? <span className="tag ok">已完成</span> : null}
+                  <span className="tag">{providerLabel(modCap?.provider || setup.moduleBindings?.[mod.id]?.provider)}</span>
                   {!ready ? <span className="tag warn">待连接</span> : null}
                 </div>
               </button>
@@ -420,42 +462,32 @@ export default function App() {
           </div>
 
           <div className="api-panel">
-            <div className="api-title">我的 Agent / 147AI（仅当前账号）</div>
+            <div className="api-title">
+              当前模块 API：{providerLabel(caps.modules?.[active]?.provider || setup.moduleBindings?.[active]?.provider)}
+            </div>
             <div className="api-rows">
-              <span className={caps.chat ? "on" : "off"}>对话：{caps.chat ? "Token 已配置" : "未配置"}</span>
-              <span className={caps.image ? "on" : "off"}>图片编辑：{caps.image ? "Token 已配置" : "未配置"}</span>
-              <span className={caps.video || setup.jimengReady ? "on" : "off"}>
-                视频：{caps.video || setup.jimengReady ? "已就绪" : "未配置"}
+              <span className={caps.modules?.[active]?.ready ? "on" : "off"}>
+                {active.toUpperCase()}：{caps.modules?.[active]?.ready ? "已就绪" : "未配置"}
+              </span>
+              <span className="on">
+                模型：{caps.modules?.[active]?.model || setup.moduleBindings?.[active]?.model || "默认"}
               </span>
             </div>
             <button className="link-btn" type="button" onClick={() => setShowSetup(true)}>
-              ▶ 连接我的 147AI API 令牌
+              ▶ 为各模块绑定不同网站 API
             </button>
           </div>
 
           {active === "generate" ? (
-            <div className="row-2 gen-opts">
-              <div className="field">
-                <label htmlFor="provider">视频通道</label>
-                <select
-                  id="provider"
-                  value={provider}
-                  onChange={(e) => setProvider(e.target.value as "banana" | "jimeng")}
-                >
-                  <option value="banana">147AI / Seedance</option>
-                  <option value="jimeng">即梦 / 火山（预留）</option>
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="duration">时长</label>
-                <select id="duration" value={duration} onChange={(e) => setDuration(Number(e.target.value))}>
-                  {[4, 5, 6, 8, 10].map((n) => (
-                    <option key={n} value={n}>
-                      {n}s
-                    </option>
-                  ))}
-                </select>
-              </div>
+            <div className="field">
+              <label htmlFor="duration">时长</label>
+              <select id="duration" value={duration} onChange={(e) => setDuration(Number(e.target.value))}>
+                {[4, 5, 6, 8, 10].map((n) => (
+                  <option key={n} value={n}>
+                    {n}s
+                  </option>
+                ))}
+              </select>
             </div>
           ) : null}
 
