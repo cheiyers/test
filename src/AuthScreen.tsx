@@ -40,10 +40,20 @@ export function AuthScreen({ onSuccess }: Props) {
 
   return (
     <div className="auth-shell">
-      <div className="auth-card">
-        <div className="auth-brand">PRODUCTION DESK</div>
-        <h1>{mode === "login" ? "登录后开始创作" : "注册你的工作台账号"}</h1>
-        <p>每人使用自己的 147AI / 即梦密钥，数据和镜头互相隔离。</p>
+      <div className="ambient" aria-hidden="true">
+        <span className="beam beam-tl" />
+        <span className="beam beam-tr" />
+      </div>
+      <div className="auth-hero">
+        <div className="hero-label reveal reveal-d1">PRODUCTION DESK</div>
+        <h1 className="hero-title gradient-title reveal reveal-d2">
+          {mode === "login" ? "登录后开始创作" : "注册你的工作台"}
+        </h1>
+        <p className="hero-copy reveal reveal-d3">
+          每人使用自己的 147AI / 即梦密钥，数据和镜头互相隔离。
+        </p>
+      </div>
+      <div className="auth-card reveal reveal-d4">
         <form className="field-grid" onSubmit={handleSubmit}>
           {mode === "register" ? (
             <div className="field">
