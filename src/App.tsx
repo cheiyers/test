@@ -246,7 +246,7 @@ export default function App() {
               >
                 进入创作台
               </button>
-              <button className="btn btn-ghost" type="button" onClick={() => setShowSetup(true)} style={{ color: "#f4fffb", borderColor: "rgba(244,255,251,0.35)" }}>
+              <button className="btn btn-on-dark" type="button" onClick={() => setShowSetup(true)}>
                 配置 API
               </button>
             </div>
