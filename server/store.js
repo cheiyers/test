@@ -28,6 +28,12 @@ const PROVIDER_DEFAULTS = {
     imageModel: "gpt-image-1",
     videoModel: "sora",
   },
+  pollinations: {
+    note: "免费无 Key，有频率限制",
+  },
+  local_motion: {
+    note: "用 ASSETS 静帧本地合成短视频动效",
+  },
 };
 
 const MODULE_BINDING_DEFAULTS = {
@@ -152,6 +158,8 @@ function defaultConfig() {
       banana: { ...PROVIDER_DEFAULTS.banana },
       jimeng: { ...PROVIDER_DEFAULTS.jimeng },
       custom: { ...PROVIDER_DEFAULTS.custom },
+      pollinations: { ...PROVIDER_DEFAULTS.pollinations },
+      local_motion: { ...PROVIDER_DEFAULTS.local_motion },
     },
     moduleBindings: {
       analyze: { ...MODULE_BINDING_DEFAULTS.analyze },
@@ -174,6 +182,8 @@ function migrateLegacyConfig(raw) {
         banana: { ...PROVIDER_DEFAULTS.banana, ...(raw.providers?.banana || {}) },
         jimeng: { ...PROVIDER_DEFAULTS.jimeng, ...(raw.providers?.jimeng || {}) },
         custom: { ...PROVIDER_DEFAULTS.custom, ...(raw.providers?.custom || {}) },
+        pollinations: { ...PROVIDER_DEFAULTS.pollinations, ...(raw.providers?.pollinations || {}) },
+        local_motion: { ...PROVIDER_DEFAULTS.local_motion, ...(raw.providers?.local_motion || {}) },
       },
       moduleBindings: {
         analyze: { ...MODULE_BINDING_DEFAULTS.analyze, ...(raw.moduleBindings?.analyze || {}) },
@@ -222,9 +232,10 @@ export function saveUserConfig(userId, partial = {}) {
 
   // Accept nested providers / moduleBindings
   if (partial.providers) {
-    for (const name of ["banana", "jimeng", "custom"]) {
+    for (const name of ["banana", "jimeng", "custom", "pollinations", "local_motion"]) {
       const incoming = partial.providers[name];
       if (!incoming || typeof incoming !== "object") continue;
+      if (!next.providers[name]) next.providers[name] = {};
       for (const [key, value] of Object.entries(incoming)) {
         if (value === undefined || value === null) continue;
         const str = String(value).trim();
@@ -285,6 +296,9 @@ export function providerReady(name, providers) {
   if (name === "jimeng") {
     return Boolean(providers?.jimeng?.accessKey && providers?.jimeng?.secretKey);
   }
+  if (name === "pollinations" || name === "local_motion") {
+    return true;
+  }
   return false;
 }
 
@@ -301,6 +315,24 @@ export function resolveModuleRuntime(config, moduleId) {
       jimengAccessKey: providers.jimeng.accessKey,
       jimengSecretKey: providers.jimeng.secretKey,
       model: binding.model || "",
+    };
+  }
+
+  if (providerName === "pollinations") {
+    return {
+      moduleId,
+      provider: "pollinations",
+      ready: true,
+      model: binding.model || "pollinations",
+    };
+  }
+
+  if (providerName === "local_motion") {
+    return {
+      moduleId,
+      provider: "local_motion",
+      ready: true,
+      model: binding.model || "ffmpeg-zoompan",
     };
   }
 
@@ -342,6 +374,8 @@ export function capabilityStatus(config) {
     bananaReady: providerReady("banana", config.providers),
     jimengReady: providerReady("jimeng", config.providers),
     customReady: providerReady("custom", config.providers),
+    pollinationsReady: true,
+    localMotionReady: true,
     modules,
   };
 }
@@ -373,6 +407,8 @@ export function publicConfig(config) {
         imageModel: config.providers.custom.imageModel,
         videoModel: config.providers.custom.videoModel,
       },
+      pollinations: { ...(config.providers.pollinations || {}) },
+      local_motion: { ...(config.providers.local_motion || {}) },
     },
     moduleBindings: config.moduleBindings,
   };

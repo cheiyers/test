@@ -34,6 +34,18 @@ import {
   resolveVideoUrl,
 } from "./providers/banana.js";
 import { createJimengTask, getJimengResult } from "./providers/jimeng.js";
+import { pollinationsChat, pollinationsImage } from "./providers/pollinations.js";
+import { createLocalMotionVideo } from "./providers/localMotion.js";
+
+async function runChat(runtime, payload) {
+  if (runtime.provider === "pollinations") return pollinationsChat(payload);
+  return chatCompletion(toBananaConfig(runtime), payload);
+}
+
+async function runImage(runtime, payload) {
+  if (runtime.provider === "pollinations") return pollinationsImage(payload);
+  return generateImage(toBananaConfig(runtime), payload);
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
@@ -168,7 +180,7 @@ app.post("/api/module/analyze", requireAuth, async (req, res) => {
     if (!ctx) return;
     const idea = String(req.body?.idea || "").trim();
     if (!idea) return res.status(400).json({ error: "请输入要分析的素材/想法" });
-    const { text } = await chatCompletion(toBananaConfig(ctx.runtime), {
+    const { text } = await runChat(ctx.runtime, {
       system:
         "你是影视前期分析顾问。请用简洁中文输出：1) 画面可行性 2) 风险点 3) 建议镜头结构 4) 风格关键词。不要废话。",
       user: `请分析这个创作想法：\n${idea}`,
@@ -186,7 +198,7 @@ app.post("/api/module/plan", requireAuth, async (req, res) => {
     const idea = String(req.body?.idea || "").trim();
     const analysis = String(req.body?.analysis || "").trim();
     if (!idea) return res.status(400).json({ error: "请输入需求" });
-    const { text } = await chatCompletion(toBananaConfig(ctx.runtime), {
+    const { text } = await runChat(ctx.runtime, {
       system:
         "你是制片沟通顾问。输出可执行方案：目标成片、镜头拆解、资产清单、生成顺序、备选方案。中文，条目清晰。",
       user: `创作想法：${idea}\n\n上游分析结果：\n${analysis || "（暂无）"}\n\n请给出沟通方案。`,
@@ -204,7 +216,7 @@ app.post("/api/module/assets", requireAuth, async (req, res) => {
     const prompt = String(req.body?.prompt || "").trim();
     const aspectRatio = req.body?.aspectRatio || "16:9";
     if (!prompt) return res.status(400).json({ error: "请输入资产/参考图提示词" });
-    const result = await generateImage(toBananaConfig(ctx.runtime), { prompt, aspectRatio });
+    const result = await runImage(ctx.runtime, { prompt, aspectRatio });
     res.json({ module: "assets", provider: ctx.runtime.provider, ...result });
   } catch (error) {
     res.status(502).json({ error: error.message || "ASSETS 出图失败" });
@@ -219,7 +231,7 @@ app.post("/api/module/prompt", requireAuth, async (req, res) => {
     const plan = String(req.body?.plan || "").trim();
     const analysis = String(req.body?.analysis || "").trim();
     if (!idea) return res.status(400).json({ error: "请输入需求" });
-    const { text } = await chatCompletion(toBananaConfig(ctx.runtime), {
+    const { text } = await runChat(ctx.runtime, {
       system:
         "你是 AI 视频提示词工程师。输出两段：IMAGE_PROMPT 与 VIDEO_PROMPT。要求电影感、可直接用于生成，不要解释。",
       user: `想法：${idea}\n分析：${analysis || "无"}\n方案：${plan || "无"}\n请输出最终提示词。`,
@@ -245,6 +257,15 @@ app.post("/api/module/generate", requireAuth, async (req, res) => {
 
     // Allow request override, else use module binding
     const provider = req.body?.provider || ctx.runtime.provider;
+
+    if (provider === "local_motion") {
+      const result = await createLocalMotionVideo({
+        referenceImage: referenceImageUrl || referenceImage,
+        duration,
+        aspectRatio,
+      });
+      return res.json({ module: "generate", ...result });
+    }
 
     if (provider === "jimeng") {
       const jimengRuntime = resolveModuleRuntime(

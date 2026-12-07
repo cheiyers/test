@@ -106,6 +106,8 @@ const DEFAULT_SETUP: SetupStatus = {
 function providerLabel(name?: string) {
   if (name === "jimeng") return "即梦";
   if (name === "custom") return "自定义";
+  if (name === "pollinations") return "Pollinations";
+  if (name === "local_motion") return "本地动效";
   return "147AI";
 }
 
@@ -286,7 +288,8 @@ export default function App() {
         const genProvider = (setup.moduleBindings?.generate?.provider || "banana") as
           | "banana"
           | "jimeng"
-          | "custom";
+          | "custom"
+          | "local_motion";
         const created = await runGenerate({
           prompt,
           provider: genProvider,
@@ -294,25 +297,37 @@ export default function App() {
           duration,
           referenceImage: shot.assetImage,
         });
-        updateShot({ videoPrompt: prompt, taskId: created.taskId, progress: 5 });
-        setBusy("GENERATE 渲染中…");
-        let videoUrl = "";
-        for (let i = 0; i < 90; i += 1) {
-          const status = await pollGenerate(created.taskId, genProvider);
-          updateShot({ progress: status.progress || Math.min(95, 10 + i * 2) });
-          if (["completed", "succeeded"].includes(status.status) && status.videoUrl) {
-            videoUrl = status.videoUrl;
-            break;
+        // local_motion returns completed video immediately
+        if (created.videoUrl || created.status === "completed") {
+          updateShot({
+            videoPrompt: prompt,
+            taskId: created.taskId,
+            videoUrl: created.videoUrl,
+            progress: 100,
+          });
+          markDone("generate");
+          setToast("GENERATE 完成，可预览成片");
+        } else {
+          updateShot({ videoPrompt: prompt, taskId: created.taskId, progress: 5 });
+          setBusy("GENERATE 渲染中…");
+          let videoUrl = "";
+          for (let i = 0; i < 90; i += 1) {
+            const status = await pollGenerate(created.taskId, genProvider === "local_motion" ? "banana" : genProvider);
+            updateShot({ progress: status.progress || Math.min(95, 10 + i * 2) });
+            if (["completed", "succeeded"].includes(status.status) && status.videoUrl) {
+              videoUrl = status.videoUrl;
+              break;
+            }
+            if (["failed", "cancelled"].includes(status.status)) {
+              throw new Error(`生成失败：${status.status}`);
+            }
+            await sleep(4000);
           }
-          if (["failed", "cancelled"].includes(status.status)) {
-            throw new Error(`生成失败：${status.status}`);
-          }
-          await sleep(4000);
+          if (!videoUrl) throw new Error("生成超时，请稍后重试");
+          updateShot({ videoUrl, progress: 100 });
+          markDone("generate");
+          setToast("GENERATE 完成，可预览成片");
         }
-        if (!videoUrl) throw new Error("生成超时，请稍后重试");
-        updateShot({ videoUrl, progress: 100 });
-        markDone("generate");
-        setToast("GENERATE 完成，可预览成片");
       }
     } catch (err) {
       const code = (err as { code?: string })?.code;

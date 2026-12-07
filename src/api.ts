@@ -15,7 +15,7 @@ export type Capabilities = {
   >;
 };
 
-export type ProviderName = "banana" | "jimeng" | "custom";
+export type ProviderName = "banana" | "jimeng" | "custom" | "pollinations" | "local_motion";
 
 export type ModuleBindings = Record<
   "analyze" | "plan" | "assets" | "prompt" | "generate",
@@ -163,19 +163,22 @@ export function runPrompt(idea: string, analysis: string, plan: string) {
 
 export function runGenerate(payload: {
   prompt: string;
-  provider?: "banana" | "jimeng" | "custom";
+  provider?: ProviderName;
   aspectRatio: string;
   duration: number;
   referenceImage?: string;
 }) {
-  return request<{ taskId: string; status: string; progress?: number; provider: string }>(
-    "/api/module/generate",
-    { method: "POST", body: JSON.stringify(payload) },
-  );
+  return request<{
+    taskId: string;
+    status: string;
+    progress?: number;
+    provider: string;
+    videoUrl?: string;
+  }>("/api/module/generate", { method: "POST", body: JSON.stringify(payload) });
 }
 
-export function pollGenerate(taskId: string, provider: "banana" | "jimeng" | "custom") {
-  const q = provider === "custom" ? "banana" : provider;
+export function pollGenerate(taskId: string, provider: ProviderName) {
+  const q = provider === "custom" || provider === "local_motion" || provider === "pollinations" ? "banana" : provider;
   return request<{ status: string; progress?: number; videoUrl?: string }>(
     `/api/module/generate/${encodeURIComponent(taskId)}?provider=${q}`,
   );

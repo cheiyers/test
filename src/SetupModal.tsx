@@ -8,11 +8,15 @@ type Props = {
 };
 
 const MODULES: Array<{ id: keyof ModuleBindings; label: string; allow: ProviderName[] }> = [
-  { id: "analyze", label: "ANALYZE 画面分析", allow: ["banana", "custom"] },
-  { id: "plan", label: "PLAN 沟通方案", allow: ["banana", "custom"] },
-  { id: "assets", label: "ASSETS 参考出图", allow: ["banana", "custom"] },
-  { id: "prompt", label: "PROMPT 提示词", allow: ["banana", "custom"] },
-  { id: "generate", label: "GENERATE 视频生成", allow: ["banana", "jimeng", "custom"] },
+  { id: "analyze", label: "ANALYZE 画面分析", allow: ["banana", "custom", "pollinations"] },
+  { id: "plan", label: "PLAN 沟通方案", allow: ["banana", "custom", "pollinations"] },
+  { id: "assets", label: "ASSETS 参考出图", allow: ["banana", "custom", "pollinations"] },
+  { id: "prompt", label: "PROMPT 提示词", allow: ["banana", "custom", "pollinations"] },
+  {
+    id: "generate",
+    label: "GENERATE 视频生成",
+    allow: ["banana", "jimeng", "custom", "local_motion"],
+  },
 ];
 
 export function SetupModal({ initial, onClose, onSave }: Props) {
@@ -48,7 +52,16 @@ export function SetupModal({ initial, onClose, onSave }: Props) {
     () =>
       MODULES.map((m) => {
         const b = bindings[m.id];
-        const name = b.provider === "banana" ? "147AI" : b.provider === "jimeng" ? "即梦" : "自定义";
+        const name =
+          b.provider === "banana"
+            ? "147AI"
+            : b.provider === "jimeng"
+              ? "即梦"
+              : b.provider === "pollinations"
+                ? "Pollinations"
+                : b.provider === "local_motion"
+                  ? "本地动效"
+                  : "自定义";
         return `${m.id.toUpperCase()}→${name}`;
       }).join(" · "),
     [bindings],
@@ -182,6 +195,12 @@ export function SetupModal({ initial, onClose, onSave }: Props) {
                     {mod.allow.includes("banana") ? <option value="banana">147AI / Banana</option> : null}
                     {mod.allow.includes("jimeng") ? <option value="jimeng">即梦 / 火山</option> : null}
                     {mod.allow.includes("custom") ? <option value="custom">自定义 OpenAI 兼容</option> : null}
+                    {mod.allow.includes("pollinations") ? (
+                      <option value="pollinations">Pollinations 免费</option>
+                    ) : null}
+                    {mod.allow.includes("local_motion") ? (
+                      <option value="local_motion">本地静帧动效</option>
+                    ) : null}
                   </select>
                   <input
                     value={bindings[mod.id].model}
