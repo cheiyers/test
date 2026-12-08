@@ -243,7 +243,11 @@ export default function DeskApp({ onBackHome }: DeskProps) {
     await saveSetup(values);
     await refreshSetup();
     setShowSetup(false);
-    setToast("模块 API 绑定已保存");
+    setError("");
+    setToast("模块 API 绑定已保存，已回到工作台");
+    window.requestAnimationFrame(() => {
+      document.getElementById("dashboard")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
   }
 
   async function handleLogout() {
@@ -571,8 +575,8 @@ export default function DeskApp({ onBackHome }: DeskProps) {
                     模型：{caps.modules?.[active]?.model || setup.moduleBindings?.[active]?.model || "默认"}
                   </span>
                 </div>
-                <button className="link-btn" type="button" onClick={() => setShowSetup(true)}>
-                  ▶ 为各模块绑定不同网站 API
+                <button className="btn btn-ghost api-bind-btn" type="button" onClick={() => setShowSetup(true)}>
+                  按模块绑定 API
                 </button>
               </div>
 
