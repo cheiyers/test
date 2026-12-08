@@ -1,11 +1,26 @@
+import { useEffect, useState } from 'react'
 import { AboutSection } from './components/AboutSection.tsx'
 import { FeaturesSection } from './components/FeaturesSection.tsx'
 import { Navbar } from './components/Navbar.tsx'
+import { ProductionDesk } from './components/ProductionDesk.tsx'
+
+function useHash() {
+  const [hash, setHash] = useState(() => window.location.hash)
+  useEffect(() => {
+    const onChange = () => setHash(window.location.hash)
+    window.addEventListener('hashchange', onChange)
+    return () => window.removeEventListener('hashchange', onChange)
+  }, [])
+  return hash
+}
 
 export default function App() {
+  const hash = useHash()
+  if (hash === '#desk') return <ProductionDesk />
+
   return (
     <main>
-      <section className="relative mb-[-25px] h-screen overflow-hidden">
+      <section id="landing" className="relative mb-[-25px] h-screen overflow-hidden">
         <video
           className="absolute inset-0 h-full w-full object-cover"
           src="https://r2.motionsites.dev/motionsites/assets/73dbfd8ef105.mp4"
@@ -37,12 +52,12 @@ export default function App() {
               每一步确认后再继续，已生成的镜头不会自动重跑。
             </p>
             <p className="text-sm font-medium text-white sm:hidden">一个项目，走到成片。</p>
-            <button
-              type="button"
+            <a
+              href="#desk"
               className="ml-4 shrink-0 rounded-xl bg-white px-5 py-2.5 text-sm font-medium text-black hover:bg-white/90"
             >
               开始创作
-            </button>
+            </a>
           </div>
         </div>
       </section>

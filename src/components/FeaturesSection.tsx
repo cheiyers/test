@@ -120,12 +120,12 @@ export function FeaturesSection() {
             <p className="text-sm font-medium text-white">
               每一步确认后再继续，已生成的镜头不会自动重跑。
             </p>
-            <button
-              type="button"
+            <a
+              href="#desk"
               className="shrink-0 rounded-xl bg-white px-5 py-2.5 text-sm font-medium text-black hover:bg-white/90"
             >
               开始创作
-            </button>
+            </a>
           </div>
         </div>
 
