@@ -36,6 +36,7 @@ import {
 import { createJimengTask, getJimengResult } from "./providers/jimeng.js";
 import { pollinationsChat, pollinationsImage } from "./providers/pollinations.js";
 import { createLocalMotionVideo } from "./providers/localMotion.js";
+import { rateLimitMiddleware } from "./security.js";
 
 async function runChat(runtime, payload) {
   if (runtime.provider === "pollinations") return pollinationsChat(payload);
@@ -61,7 +62,10 @@ const port = Number(process.env.PORT || 8787);
 const app = express();
 app.use(cors({ origin: true, credentials: true }));
 app.use(cookieParser());
-app.use(express.json({ limit: "25mb" }));
+app.use(express.json({ limit: "8mb" }));
+
+const authLimiter = rateLimitMiddleware({ name: "auth", limit: 20, windowMs: 15 * 60 * 1000 });
+const moduleLimiter = rateLimitMiddleware({ name: "module", limit: 60, windowMs: 15 * 60 * 1000 });
 
 function toBananaConfig(runtime) {
   return {
@@ -105,7 +109,7 @@ app.get("/api/me", (req, res) => {
   res.json({ user: publicUser(user) });
 });
 
-app.post("/api/auth/register", (req, res) => {
+app.post("/api/auth/register", authLimiter, (req, res) => {
   try {
     const { user, token } = registerUser(req.body || {});
     setSessionCookie(res, token);
@@ -115,7 +119,7 @@ app.post("/api/auth/register", (req, res) => {
   }
 });
 
-app.post("/api/auth/login", (req, res) => {
+app.post("/api/auth/login", authLimiter, (req, res) => {
   try {
     const { user, token } = loginUser(req.body || {});
     setSessionCookie(res, token);
@@ -153,9 +157,9 @@ app.get("/api/setup", requireAuth, (req, res) => {
   });
 });
 
-app.post("/api/setup", requireAuth, (req, res) => {
+app.post("/api/setup", requireAuth, async (req, res) => {
   try {
-    const next = saveUserConfig(req.user.id, req.body || {});
+    const next = await saveUserConfig(req.user.id, req.body || {});
     const caps = capabilityStatus(next);
     res.json({
       ok: true,
@@ -176,11 +180,15 @@ app.get("/api/shots", requireAuth, (req, res) => {
 });
 
 app.put("/api/shots", requireAuth, (req, res) => {
-  const shots = saveUserShots(req.user.id, req.body?.shots || []);
-  res.json({ shots });
+  try {
+    const shots = saveUserShots(req.user.id, req.body?.shots || []);
+    res.json({ shots });
+  } catch (error) {
+    res.status(400).json({ error: error.message || "保存镜头失败" });
+  }
 });
 
-app.post("/api/module/analyze", requireAuth, async (req, res) => {
+app.post("/api/module/analyze", requireAuth, moduleLimiter, async (req, res) => {
   try {
     const ctx = requireModule(req, res, "analyze");
     if (!ctx) return;
@@ -198,7 +206,7 @@ app.post("/api/module/analyze", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/module/plan", requireAuth, async (req, res) => {
+app.post("/api/module/plan", requireAuth, moduleLimiter, async (req, res) => {
   try {
     const ctx = requireModule(req, res, "plan");
     if (!ctx) return;
@@ -217,7 +225,7 @@ app.post("/api/module/plan", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/module/assets", requireAuth, async (req, res) => {
+app.post("/api/module/assets", requireAuth, moduleLimiter, async (req, res) => {
   try {
     const ctx = requireModule(req, res, "assets");
     if (!ctx) return;
@@ -232,7 +240,7 @@ app.post("/api/module/assets", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/module/prompt", requireAuth, async (req, res) => {
+app.post("/api/module/prompt", requireAuth, moduleLimiter, async (req, res) => {
   try {
     const ctx = requireModule(req, res, "prompt");
     if (!ctx) return;
@@ -251,7 +259,7 @@ app.post("/api/module/prompt", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/module/generate", requireAuth, async (req, res) => {
+app.post("/api/module/generate", requireAuth, moduleLimiter, async (req, res) => {
   try {
     const ctx = requireModule(req, res, "generate");
     if (!ctx) return;
@@ -293,6 +301,9 @@ app.post("/api/module/generate", requireAuth, async (req, res) => {
           code: "JIMENG_SETUP_REQUIRED",
         });
       }
+      const jimengImage = [referenceImage, referenceImageUrl].find((v) =>
+        String(v || "").startsWith("data:"),
+      );
       const result = await createJimengTask(
         {
           jimengAccessKey: jimengRuntime.jimengAccessKey,
@@ -302,10 +313,16 @@ app.post("/api/module/generate", requireAuth, async (req, res) => {
           prompt,
           aspectRatio,
           duration,
-          imageUrl: referenceImageUrl || referenceImage,
+          imageUrl: jimengImage,
         },
       );
-      return res.json({ module: "generate", provider: "jimeng", ...result });
+      return res.json({
+        module: "generate",
+        provider: "jimeng",
+        taskId: result.taskId,
+        status: result.status,
+        progress: result.progress,
+      });
     }
 
     const result = await createVideo(toBananaConfig(ctx.runtime), {
@@ -315,13 +332,19 @@ app.post("/api/module/generate", requireAuth, async (req, res) => {
       referenceImage,
       referenceImageUrl,
     });
-    res.json({ module: "generate", provider: ctx.runtime.provider, ...result });
+    res.json({
+      module: "generate",
+      provider: ctx.runtime.provider,
+      taskId: result.taskId,
+      status: result.status,
+      progress: result.progress,
+    });
   } catch (error) {
     res.status(502).json({ error: error.message || "GENERATE 失败" });
   }
 });
 
-app.get("/api/module/generate/:taskId", requireAuth, async (req, res) => {
+app.get("/api/module/generate/:taskId", requireAuth, moduleLimiter, async (req, res) => {
   try {
     const config = getUserConfig(req.user.id);
     const provider = String(req.query.provider || "banana");
@@ -341,7 +364,13 @@ app.get("/api/module/generate/:taskId", requireAuth, async (req, res) => {
         },
         req.params.taskId,
       );
-      return res.json({ provider: "jimeng", ...result });
+      return res.json({
+        provider: "jimeng",
+        taskId: result.taskId,
+        status: result.status,
+        progress: result.progress,
+        videoUrl: result.videoUrl || "",
+      });
     }
 
     const runtime = resolveModuleRuntime(config, "generate");
@@ -361,8 +390,14 @@ app.get("/api/module/generate/:taskId", requireAuth, async (req, res) => {
     if (!bananaRuntime.ready) return res.status(400).json({ error: "视频 API 未配置" });
     const bananaConfig = toBananaConfig(bananaRuntime);
     const result = await getVideoStatus(bananaConfig, req.params.taskId);
-    const videoUrl = resolveVideoUrl(bananaConfig, result);
-    res.json({ provider: "banana", ...result, videoUrl });
+    const videoUrl = await resolveVideoUrl(bananaConfig, result);
+    res.json({
+      provider: "banana",
+      taskId: result.id,
+      status: result.status,
+      progress: result.progress,
+      videoUrl,
+    });
   } catch (error) {
     res.status(502).json({ error: error.message || "查询生成任务失败" });
   }
@@ -377,8 +412,9 @@ if (isProd) {
   });
 }
 
-app.listen(port, "127.0.0.1", () => {
-  console.log(`[desk] API listening on http://127.0.0.1:${port}`);
+const host = process.env.HOST || (isProd ? "0.0.0.0" : "127.0.0.1");
+app.listen(port, host, () => {
+  console.log(`[desk] API listening on http://${host}:${port}`);
   if (!fs.existsSync(path.join(root, ".data"))) {
     fs.mkdirSync(path.join(root, ".data"), { recursive: true });
   }

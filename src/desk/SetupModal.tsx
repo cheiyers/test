@@ -114,8 +114,8 @@ export function SetupModal({ initial, onClose, onSave }: Props) {
           <div className="setup-section">
             <h3>网站凭证 · 147AI / Banana</h3>
             <div className="field">
-              <label>Base URL</label>
-              <input value={bananaBaseUrl} onChange={(e) => setBananaBaseUrl(e.target.value)} />
+              <label>Base URL（仅允许 https://api.147ai.cn 等白名单域名）</label>
+              <input value={bananaBaseUrl} onChange={(e) => setBananaBaseUrl(e.target.value)} placeholder="https://api.147ai.cn" />
             </div>
             <div className="field">
               <label>API Key {initial.providers?.banana?.apiKey || initial.bananaApiKey ? `（当前 ${initial.providers?.banana?.apiKey || initial.bananaApiKey}）` : ""}</label>
@@ -154,8 +154,8 @@ export function SetupModal({ initial, onClose, onSave }: Props) {
           <div className="setup-section">
             <h3>网站凭证 · 自定义 OpenAI 兼容</h3>
             <div className="field">
-              <label>Base URL</label>
-              <input value={customBaseUrl} onChange={(e) => setCustomBaseUrl(e.target.value)} placeholder="https://..." />
+              <label>Base URL（OpenAI / OpenRouter / DeepSeek / Groq 等）</label>
+              <input value={customBaseUrl} onChange={(e) => setCustomBaseUrl(e.target.value)} placeholder="https://api.openai.com" />
             </div>
             <div className="field">
               <label>API Key</label>

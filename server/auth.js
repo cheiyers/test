@@ -74,8 +74,11 @@ export function registerUser({ email, password, name }) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     throw new Error("请输入有效邮箱");
   }
-  if (cleanPassword.length < 6) {
-    throw new Error("密码至少 6 位");
+  if (cleanPassword.length < 10) {
+    throw new Error("密码至少 10 位");
+  }
+  if (!/[A-Za-z]/.test(cleanPassword) || !/[0-9]/.test(cleanPassword)) {
+    throw new Error("密码需同时包含字母和数字");
   }
   const { salt, passwordHash } = hashPassword(cleanPassword);
   const user = createUser({ email: cleanEmail, passwordHash, salt, name });

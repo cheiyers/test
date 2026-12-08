@@ -226,7 +226,8 @@ function isMasked(value) {
   return v === "" || v.includes("•") || v.includes("*");
 }
 
-export function saveUserConfig(userId, partial = {}) {
+export async function saveUserConfig(userId, partial = {}) {
+  const { assertSafeProviderBaseUrl } = await import("./security.js");
   const current = getUserConfig(userId);
   const next = structuredClone(current);
 
@@ -240,6 +241,10 @@ export function saveUserConfig(userId, partial = {}) {
         if (value === undefined || value === null) continue;
         const str = String(value).trim();
         if ((key === "apiKey" || key === "accessKey" || key === "secretKey") && isMasked(str)) {
+          continue;
+        }
+        if (key === "baseUrl" && (name === "banana" || name === "custom")) {
+          next.providers[name][key] = await assertSafeProviderBaseUrl(str);
           continue;
         }
         next.providers[name][key] = str;
@@ -270,7 +275,19 @@ export function saveUserConfig(userId, partial = {}) {
     if (partial[flat] === undefined || partial[flat] === null) continue;
     const str = String(partial[flat]).trim();
     if ((key === "apiKey" || key === "accessKey" || key === "secretKey") && isMasked(str)) continue;
+    if (key === "baseUrl") {
+      next.providers[provider][key] = await assertSafeProviderBaseUrl(str);
+      continue;
+    }
     next.providers[provider][key] = str;
+  }
+
+  // Re-validate persisted bases so old configs cannot keep unsafe hosts
+  if (next.providers.banana?.baseUrl) {
+    next.providers.banana.baseUrl = await assertSafeProviderBaseUrl(next.providers.banana.baseUrl);
+  }
+  if (next.providers.custom?.baseUrl) {
+    next.providers.custom.baseUrl = await assertSafeProviderBaseUrl(next.providers.custom.baseUrl);
   }
 
   writeJson(path.join(userDir(userId), "config.json"), next);
@@ -282,7 +299,13 @@ export function getUserShots(userId) {
 }
 
 export function saveUserShots(userId, shots) {
-  writeJson(path.join(userDir(userId), "shots.json"), Array.isArray(shots) ? shots : []);
+  const list = Array.isArray(shots) ? shots.slice(0, 20) : [];
+  const payload = JSON.stringify(list);
+  // Cap stored shot payload (~4MB) to limit disk/memory abuse
+  if (Buffer.byteLength(payload, "utf8") > 4 * 1024 * 1024) {
+    throw new Error("镜头数据过大，请删除部分上传素材后再保存");
+  }
+  writeJson(path.join(userDir(userId), "shots.json"), list);
   return getUserShots(userId);
 }
 

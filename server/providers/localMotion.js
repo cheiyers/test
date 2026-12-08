@@ -3,6 +3,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import crypto from "crypto";
+import { withFfmpegSlot } from "../security.js";
 
 /**
  * Turn a still AI frame into a short cinematic motion clip via ffmpeg zoompan.
@@ -17,9 +18,9 @@ export async function createLocalMotionVideo({
     throw new Error("本地动效合成需要先有 ASSETS 参考图");
   }
 
+  return withFfmpegSlot(async () => {
   const { width, height } = sizeForAspect(aspectRatio);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "desk-motion-"));
-  const inputPath = path.join(tmp, "in.bin");
   const outputPath = path.join(tmp, `${crypto.randomUUID()}.mp4`);
 
   try {
@@ -27,7 +28,7 @@ export async function createLocalMotionVideo({
     const realInput = path.join(tmp, `frame.${ext}`);
     fs.writeFileSync(realInput, buffer);
 
-    const seconds = Math.min(Math.max(Number(duration) || 5, 3), 10);
+    const seconds = Math.min(Math.max(Number(duration) || 5, 3), 8);
     const frames = seconds * 24;
     // Gentle Ken Burns push-in
     const filter =
@@ -67,6 +68,7 @@ export async function createLocalMotionVideo({
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+  });
 }
 
 function sizeForAspect(aspectRatio) {
@@ -95,7 +97,7 @@ function runFfmpeg(args) {
     child.on("error", reject);
     child.on("close", (code) => {
       if (code === 0) resolve();
-      else reject(new Error(`ffmpeg 失败: ${err.slice(-400) || code}`));
+      else reject(new Error(`本地动效合成失败（${code}）`));
     });
   });
 }

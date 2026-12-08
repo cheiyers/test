@@ -80,10 +80,10 @@ export function AuthScreen({ onSuccess, onBackHome }: Props) {
               id="password"
               type="password"
               required
-              minLength={6}
+              minLength={10}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="至少 6 位"
+              placeholder="至少 10 位，含字母和数字"
               autoComplete={mode === "login" ? "current-password" : "new-password"}
             />
           </div>
