@@ -247,29 +247,49 @@ export function findOrCreateCursorUser({ cursorSub, email, name }) {
   return created;
 }
 
-function pruneGuestUsers(users) {
+function expireStaleSessions(sessions) {
+  const now = Date.now();
+  for (const [key, session] of Object.entries(sessions)) {
+    if (!session || session.expiresAt < now) delete sessions[key];
+  }
+}
+
+function removeUserArtifacts(userId, sessions) {
+  try {
+    fs.rmSync(userDir(userId), { recursive: true, force: true });
+  } catch {
+    /* ignore */
+  }
+  for (const [tokenHash, session] of Object.entries(sessions)) {
+    if (session?.userId === userId) delete sessions[tokenHash];
+  }
+}
+
+/**
+ * Free guest slots so a new guest can be created.
+ * Previous `>` check never pruned at exactly MAX, so entry permanently failed.
+ */
+function pruneGuestUsers(users, makeRoom = 1) {
   const sessions = readJson(sessionsPath, {});
+  expireStaleSessions(sessions);
   const activeUserIds = new Set(Object.values(sessions).map((s) => s.userId));
-  const guests = users
+  const guestsSorted = users
     .filter((u) => u.guest)
     .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
 
-  while (guests.length > MAX_GUEST_USERS || users.length > MAX_USERS) {
+  const guestTarget = Math.max(0, MAX_GUEST_USERS - makeRoom);
+  const userTarget = Math.max(0, MAX_USERS - makeRoom);
+
+  while (guestsSorted.length > guestTarget || users.length > userTarget) {
     const candidate =
-      guests.find((g) => !activeUserIds.has(g.id)) || (guests.length ? guests[0] : null);
+      guestsSorted.find((g) => !activeUserIds.has(g.id)) || guestsSorted[0] || null;
     if (!candidate) break;
     const idx = users.findIndex((u) => u.id === candidate.id);
     if (idx >= 0) users.splice(idx, 1);
-    const gIdx = guests.findIndex((g) => g.id === candidate.id);
-    if (gIdx >= 0) guests.splice(gIdx, 1);
-    try {
-      fs.rmSync(userDir(candidate.id), { recursive: true, force: true });
-    } catch {
-      /* ignore */
-    }
-    for (const [tokenHash, session] of Object.entries(sessions)) {
-      if (session.userId === candidate.id) delete sessions[tokenHash];
-    }
+    const gIdx = guestsSorted.findIndex((g) => g.id === candidate.id);
+    if (gIdx >= 0) guestsSorted.splice(gIdx, 1);
+    activeUserIds.delete(candidate.id);
+    removeUserArtifacts(candidate.id, sessions);
   }
   writeJson(sessionsPath, sessions);
   return users;
@@ -278,9 +298,9 @@ function pruneGuestUsers(users) {
 /** Anonymous desk visitor — no email/password. Used when login/register UI is disabled. */
 export function createGuestUser() {
   let users = listUsers();
-  const guestCount = users.filter((u) => u.guest).length;
-  if (guestCount >= MAX_GUEST_USERS || users.length >= MAX_USERS) {
-    users = pruneGuestUsers(users);
+  if (users.filter((u) => u.guest).length >= MAX_GUEST_USERS || users.length >= MAX_USERS) {
+    users = pruneGuestUsers(users, 1);
+    saveUsers(users);
   }
   if (users.filter((u) => u.guest).length >= MAX_GUEST_USERS || users.length >= MAX_USERS) {
     throw new Error("访客名额已满，请稍后再试");

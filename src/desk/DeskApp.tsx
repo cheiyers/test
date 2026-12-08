@@ -3,6 +3,7 @@ import {
   SetupStatus,
   User,
   enterAsGuest,
+  enterWithCursor,
   fetchMe,
   fetchSetup,
   fetchShots,
@@ -176,11 +177,18 @@ export default function DeskApp({ onBackHome }: DeskProps) {
 
   async function bootstrap() {
     setBootstrapping(true);
+    setError("");
     try {
       let me = await fetchMe();
       if (!me.user) {
-        const guest = await enterAsGuest();
-        me = { user: guest.user };
+        // Private Cursor apps: prefer verified identity; fall back to guest.
+        try {
+          const cursor = await enterWithCursor();
+          me = { user: cursor.user };
+        } catch {
+          const guest = await enterAsGuest();
+          me = { user: guest.user };
+        }
       }
       setUser(me.user);
       if (!me.user) {
