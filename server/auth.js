@@ -119,7 +119,11 @@ export async function loginWithCursorIdentity(req, res) {
   return result;
 }
 
-/** Ensure a desk session exists; mint a guest user when login/register is disabled. */
+/**
+ * Resume an existing session or mint a guest.
+ * Only call from the rate-limited /api/auth/guest (or cursor fallback) path —
+ * never from requireAuth, which must not create accounts.
+ */
 export function ensureGuestSession(req, res) {
   clearLogoutOptOut(res);
   const token = readSessionToken(req);
@@ -156,11 +160,11 @@ export async function requireAuth(req, res, next) {
       destroySession(token);
       clearSessionCookie(res);
     }
-    // Login/register UI removed — auto-provision a guest instead of 401.
-    const guest = ensureGuestSession(req, res);
-    req.user = guest.user;
-    req.sessionToken = guest.token;
-    return next();
+    // Do not mint guests here — that caused unbounded account creation under scan traffic.
+    return res.status(401).json({
+      error: "请先进入工作台获取会话",
+      code: "UNAUTHORIZED",
+    });
   } catch (error) {
     return res.status(500).json({ error: error.message || "认证失败", code: "AUTH_ERROR" });
   }

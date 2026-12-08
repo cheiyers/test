@@ -49,9 +49,9 @@ Dev: `npm run dev` (Vite) + API as configured in package scripts.
 
 ## Auth model (do not regress)
 
-- **Login / register UI removed.** Desk entry mints an anonymous guest via `POST /api/auth/guest`.
-- Sessions: `desk_session` cookie **and** `x-desk-session` / localStorage token for cross-origin published apps.
-- `requireAuth` auto-provisions a guest if no session (do not bring back a hard 401 login wall on the desk).
+- **Login / register UI removed.** Desk entry mints an anonymous guest via rate-limited `POST /api/auth/guest` only.
+- Sessions: `desk_session` cookie **and** `x-desk-session` / localStorage; session tokens stored hashed; provider secrets sealed at rest.
+- `requireAuth` must **not** mint guests (401 if no session). Cap guest/account counts; prune idle guests.
 - `/api/auth/login` and `/api/auth/register` return **410 AUTH_DISABLED** — do not rebuild AuthScreen unless product asks.
 - Optional Cursor identity via `/api/auth/cursor` (falls back to guest). Soft-load identity; never crash boot if missing.
 - **No password reclaim / takeover** if email auth is ever re-enabled.

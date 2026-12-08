@@ -92,6 +92,8 @@ app.use(cookieParser());
 app.use(express.json({ limit: "8mb" }));
 
 const authLimiter = rateLimitMiddleware({ name: "auth", limit: 20, windowMs: 15 * 60 * 1000 });
+/** Stricter than generic auth — guest mint writes users/sessions/files. */
+const guestLimiter = rateLimitMiddleware({ name: "guest", limit: 8, windowMs: 15 * 60 * 1000 });
 const moduleLimiter = rateLimitMiddleware({ name: "module", limit: 60, windowMs: 15 * 60 * 1000 });
 
 function toBananaConfig(runtime) {
@@ -140,16 +142,19 @@ app.get("/api/me", async (req, res) => {
 });
 
 /** Mint or resume an anonymous guest session (login/register UI removed). */
-app.post("/api/auth/guest", authLimiter, (req, res) => {
+app.post("/api/auth/guest", guestLimiter, (req, res) => {
   try {
     const result = ensureGuestSession(req, res);
     res.json({ ok: true, user: result.user, token: result.token });
   } catch (error) {
-    res.status(500).json({ error: error.message || "访客会话创建失败" });
+    const message = error?.message || "访客会话创建失败";
+    const status = /名额已满|过于频繁/.test(message) ? 429 : 500;
+    if (status === 429) res.setHeader("Retry-After", "60");
+    res.status(status).json({ error: message, code: status === 429 ? "GUEST_LIMIT" : "GUEST_ERROR" });
   }
 });
 
-app.post("/api/auth/cursor", authLimiter, async (req, res) => {
+app.post("/api/auth/cursor", guestLimiter, async (req, res) => {
   try {
     const result = await loginWithCursorIdentity(req, res);
     if (!result?.user) {
@@ -158,7 +163,10 @@ app.post("/api/auth/cursor", authLimiter, async (req, res) => {
     }
     res.json({ ok: true, user: result.user, token: result.token });
   } catch (error) {
-    res.status(500).json({ error: error.message || "Cursor 身份进入失败" });
+    const message = error?.message || "Cursor 身份进入失败";
+    const status = /名额已满|过于频繁/.test(message) ? 429 : 500;
+    if (status === 429) res.setHeader("Retry-After", "60");
+    res.status(status).json({ error: message });
   }
 });
 

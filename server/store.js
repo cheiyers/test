@@ -88,17 +88,77 @@ function readJson(file, fallback) {
 
 function writeJson(file, value) {
   ensureDir(path.dirname(file));
-  fs.writeFileSync(file, JSON.stringify(value, null, 2), "utf8");
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(value, null, 2), { encoding: "utf8", mode: 0o600 });
+  fs.renameSync(tmp, file);
+  try {
+    fs.chmodSync(file, 0o600);
+  } catch {
+    // best-effort on platforms that ignore mode
+  }
 }
 
 export function getSessionSecret() {
   ensureDir(dataDir);
   if (process.env.SESSION_SECRET) return process.env.SESSION_SECRET;
-  if (fs.existsSync(secretPath)) return fs.readFileSync(secretPath, "utf8").trim();
+  if (fs.existsSync(secretPath)) {
+    try {
+      fs.chmodSync(secretPath, 0o600);
+    } catch {
+      /* ignore */
+    }
+    return fs.readFileSync(secretPath, "utf8").trim();
+  }
   const secret = crypto.randomBytes(32).toString("hex");
-  fs.writeFileSync(secretPath, secret, "utf8");
+  fs.writeFileSync(secretPath, secret, { encoding: "utf8", mode: 0o600 });
   return secret;
 }
+
+function secretKeyMaterial() {
+  return crypto.createHash("sha256").update(getSessionSecret()).digest();
+}
+
+/** Encrypt a UTF-8 string; returns opaque `enc:v1:...` token. */
+export function sealSecret(plain) {
+  const text = String(plain || "");
+  if (!text) return "";
+  if (text.startsWith("enc:v1:")) return text;
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", secretKeyMaterial(), iv);
+  const enc = Buffer.concat([cipher.update(text, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `enc:v1:${iv.toString("base64url")}.${tag.toString("base64url")}.${enc.toString("base64url")}`;
+}
+
+export function openSecret(value) {
+  const text = String(value || "");
+  if (!text.startsWith("enc:v1:")) return text;
+  const body = text.slice("enc:v1:".length);
+  const [ivB64, tagB64, dataB64] = body.split(".");
+  if (!ivB64 || !tagB64 || !dataB64) return "";
+  try {
+    const decipher = crypto.createDecipheriv(
+      "aes-256-gcm",
+      secretKeyMaterial(),
+      Buffer.from(ivB64, "base64url"),
+    );
+    decipher.setAuthTag(Buffer.from(tagB64, "base64url"));
+    return Buffer.concat([
+      decipher.update(Buffer.from(dataB64, "base64url")),
+      decipher.final(),
+    ]).toString("utf8");
+  } catch {
+    return "";
+  }
+}
+
+function hashSessionToken(token) {
+  return crypto.createHmac("sha256", getSessionSecret()).update(String(token || "")).digest("hex");
+}
+
+const MAX_USERS = 250;
+const MAX_GUEST_USERS = 80;
+const MAX_SHOT_BYTES = 1 * 1024 * 1024; // 1MB per user shots.json
 
 function userDir(userId) {
   return path.join(dataDir, "users", userId);
@@ -187,11 +247,47 @@ export function findOrCreateCursorUser({ cursorSub, email, name }) {
   return created;
 }
 
+function pruneGuestUsers(users) {
+  const sessions = readJson(sessionsPath, {});
+  const activeUserIds = new Set(Object.values(sessions).map((s) => s.userId));
+  const guests = users
+    .filter((u) => u.guest)
+    .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+
+  while (guests.length > MAX_GUEST_USERS || users.length > MAX_USERS) {
+    const candidate =
+      guests.find((g) => !activeUserIds.has(g.id)) || (guests.length ? guests[0] : null);
+    if (!candidate) break;
+    const idx = users.findIndex((u) => u.id === candidate.id);
+    if (idx >= 0) users.splice(idx, 1);
+    const gIdx = guests.findIndex((g) => g.id === candidate.id);
+    if (gIdx >= 0) guests.splice(gIdx, 1);
+    try {
+      fs.rmSync(userDir(candidate.id), { recursive: true, force: true });
+    } catch {
+      /* ignore */
+    }
+    for (const [tokenHash, session] of Object.entries(sessions)) {
+      if (session.userId === candidate.id) delete sessions[tokenHash];
+    }
+  }
+  writeJson(sessionsPath, sessions);
+  return users;
+}
+
 /** Anonymous desk visitor — no email/password. Used when login/register UI is disabled. */
 export function createGuestUser() {
+  let users = listUsers();
+  const guestCount = users.filter((u) => u.guest).length;
+  if (guestCount >= MAX_GUEST_USERS || users.length >= MAX_USERS) {
+    users = pruneGuestUsers(users);
+  }
+  if (users.filter((u) => u.guest).length >= MAX_GUEST_USERS || users.length >= MAX_USERS) {
+    throw new Error("访客名额已满，请稍后再试");
+  }
+
   const id = crypto.randomUUID();
   const short = id.replace(/-/g, "").slice(0, 8);
-  const users = listUsers();
   const user = {
     id,
     email: `guest-${short}@local`,
@@ -215,8 +311,10 @@ export function publicUser(user) {
 
 export function createSession(userId) {
   const sessions = readJson(sessionsPath, {});
+  // Migrate/ignore any legacy plaintext token keys by only writing hashes going forward.
   const token = crypto.randomBytes(24).toString("hex");
-  sessions[token] = {
+  const tokenHash = hashSessionToken(token);
+  sessions[tokenHash] = {
     userId,
     createdAt: Date.now(),
     expiresAt: Date.now() + 1000 * 60 * 60 * 24 * 30,
@@ -228,12 +326,25 @@ export function createSession(userId) {
 export function getSession(token) {
   if (!token) return null;
   const sessions = readJson(sessionsPath, {});
-  const session = sessions[token];
+  const tokenHash = hashSessionToken(token);
+  // Prefer hashed lookup; fall back once for legacy plaintext keys then re-hash.
+  let session = sessions[tokenHash];
+  let legacyKey = null;
+  if (!session && sessions[token]) {
+    session = sessions[token];
+    legacyKey = token;
+  }
   if (!session) return null;
   if (session.expiresAt < Date.now()) {
-    delete sessions[token];
+    delete sessions[tokenHash];
+    if (legacyKey) delete sessions[legacyKey];
     writeJson(sessionsPath, sessions);
     return null;
+  }
+  if (legacyKey) {
+    sessions[tokenHash] = session;
+    delete sessions[legacyKey];
+    writeJson(sessionsPath, sessions);
   }
   return session;
 }
@@ -241,7 +352,8 @@ export function getSession(token) {
 export function destroySession(token) {
   if (!token) return;
   const sessions = readJson(sessionsPath, {});
-  delete sessions[token];
+  delete sessions[hashSessionToken(token)];
+  delete sessions[token]; // legacy plaintext key
   writeJson(sessionsPath, sessions);
 }
 
@@ -309,9 +421,33 @@ function migrateLegacyConfig(raw) {
   };
 }
 
+const SECRET_FIELDS = new Set(["apiKey", "accessKey", "secretKey"]);
+
+function decryptProviderSecrets(config) {
+  const next = structuredClone(config);
+  for (const provider of Object.values(next.providers || {})) {
+    if (!provider || typeof provider !== "object") continue;
+    for (const key of SECRET_FIELDS) {
+      if (provider[key]) provider[key] = openSecret(provider[key]);
+    }
+  }
+  return next;
+}
+
+function encryptProviderSecrets(config) {
+  const next = structuredClone(config);
+  for (const provider of Object.values(next.providers || {})) {
+    if (!provider || typeof provider !== "object") continue;
+    for (const key of SECRET_FIELDS) {
+      if (provider[key]) provider[key] = sealSecret(provider[key]);
+    }
+  }
+  return next;
+}
+
 export function getUserConfig(userId) {
   const file = path.join(userDir(userId), "config.json");
-  return migrateLegacyConfig(readJson(file, {}));
+  return decryptProviderSecrets(migrateLegacyConfig(readJson(file, {})));
 }
 
 function isMasked(value) {
@@ -383,7 +519,7 @@ export async function saveUserConfig(userId, partial = {}) {
     next.providers.custom.baseUrl = await assertSafeProviderBaseUrl(next.providers.custom.baseUrl);
   }
 
-  writeJson(path.join(userDir(userId), "config.json"), next);
+  writeJson(path.join(userDir(userId), "config.json"), encryptProviderSecrets(next));
   return next;
 }
 
@@ -394,8 +530,8 @@ export function getUserShots(userId) {
 export function saveUserShots(userId, shots) {
   const list = Array.isArray(shots) ? shots.slice(0, 20) : [];
   const payload = JSON.stringify(list);
-  // Cap stored shot payload (~4MB) to limit disk/memory abuse
-  if (Buffer.byteLength(payload, "utf8") > 4 * 1024 * 1024) {
+  // Cap stored shot payload to limit disk abuse across many guest accounts
+  if (Buffer.byteLength(payload, "utf8") > MAX_SHOT_BYTES) {
     throw new Error("镜头数据过大，请删除部分上传素材后再保存");
   }
   writeJson(path.join(userDir(userId), "shots.json"), list);

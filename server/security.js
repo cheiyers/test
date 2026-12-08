@@ -157,9 +157,22 @@ export function safeUpstreamError(status) {
   return `上游服务请求失败（${code}）`;
 }
 
+const FFMPEG_QUEUE_MAX = 3;
+const FFMPEG_JOB_TIMEOUT_MS = 60_000;
+
+/**
+ * Run work under a single ffmpeg concurrency slot.
+ * Rejects when the waiter queue is full; never waits unbounded.
+ * Callers must enforce their own job timeout (e.g. kill ffmpeg).
+ */
 export async function withFfmpegSlot(fn) {
   if (ffmpegActive >= FFMPEG_MAX) {
-    await new Promise((resolve) => ffmpegWaiters.push(resolve));
+    if (ffmpegWaiters.length >= FFMPEG_QUEUE_MAX) {
+      throw new Error("本地动效队列已满，请稍后再试");
+    }
+    await new Promise((resolve) => {
+      ffmpegWaiters.push({ resolve });
+    });
   }
   ffmpegActive += 1;
   try {
@@ -167,8 +180,8 @@ export async function withFfmpegSlot(fn) {
   } finally {
     ffmpegActive -= 1;
     const next = ffmpegWaiters.shift();
-    if (next) next();
+    if (next) next.resolve();
   }
 }
 
-export { ALLOWED_PROVIDER_HOSTS };
+export { ALLOWED_PROVIDER_HOSTS, FFMPEG_JOB_TIMEOUT_MS };
