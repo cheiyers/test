@@ -6,9 +6,9 @@
   "scripts": {
     "dev": "concurrently -k \"npm:dev:server\" \"npm:dev:client\"",
     "dev:client": "vite",
-    "dev:server": "node --watch server/index.js",
+    "dev:server": "tsx --watch server/index.js",
     "build": "tsc --noEmit && vite build",
-    "start": "NODE_ENV=production node server/index.js",
+    "start": "NODE_ENV=production tsx server/index.js",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -16,7 +16,8 @@
     "cors": "^2.8.5",
     "express": "^4.21.2",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "tsx": "^4.23.15"
   },
   "devDependencies": {
     "@types/cookie-parser": "^1.4.10",

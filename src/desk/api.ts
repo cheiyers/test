@@ -88,6 +88,13 @@ export function fetchMe() {
   return request<{ user: User | null }>("/api/me");
 }
 
+export function enterWithCursor() {
+  return request<{ ok: boolean; user: User }>("/api/auth/cursor", {
+    method: "POST",
+    body: "{}",
+  });
+}
+
 export function register(email: string, password: string, name?: string) {
   return request<{ ok: boolean; user: User }>("/api/auth/register", {
     method: "POST",

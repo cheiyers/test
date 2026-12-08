@@ -161,6 +161,17 @@ button {
   font-size: 1.45rem;
 }
 
+.auth-or {
+  margin: 1rem 0 0.75rem;
+  color: var(--mute);
+  font-size: 0.85rem;
+  text-align: center;
+}
+
+.auth-card > .btn-primary {
+  width: 100%;
+}
+
 .auth-switch {
   margin-top: 0.9rem;
   border: none;

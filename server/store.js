@@ -4,10 +4,20 @@ import path from "path";
 import { fileURLToPath } from "url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const dataDir = path.resolve(__dirname, "..", ".data");
+
+function resolveDataDir() {
+  if (process.env.DATA_DIR) return path.resolve(process.env.DATA_DIR);
+  // Published Cursor hosts may not allow writes under the app root; keep runtime data in /tmp.
+  if (process.env.CURSOR_APP_ID) return path.join("/tmp", "marketeam-studio-data");
+  return path.resolve(__dirname, "..", ".data");
+}
+
+const dataDir = resolveDataDir();
 const usersPath = path.join(dataDir, "users.json");
 const sessionsPath = path.join(dataDir, "sessions.json");
 const secretPath = path.join(dataDir, "session.secret");
+
+ensureDir(dataDir);
 
 const PROVIDER_DEFAULTS = {
   banana: {
@@ -93,7 +103,15 @@ export function findUserById(id) {
   return listUsers().find((u) => u.id === id) || null;
 }
 
-export function createUser({ email, passwordHash, salt, name }) {
+function bootstrapUserFiles(userId) {
+  ensureDir(userDir(userId));
+  const configPath = path.join(userDir(userId), "config.json");
+  const shotsPath = path.join(userDir(userId), "shots.json");
+  if (!fs.existsSync(configPath)) writeJson(configPath, defaultConfig());
+  if (!fs.existsSync(shotsPath)) writeJson(shotsPath, []);
+}
+
+export function createUser({ email, passwordHash, salt, name, cursorSub }) {
   const users = listUsers();
   const normalized = String(email).trim().toLowerCase();
   if (users.some((u) => u.email === normalized)) {
@@ -105,14 +123,54 @@ export function createUser({ email, passwordHash, salt, name }) {
     name: String(name || normalized.split("@")[0]).trim(),
     passwordHash,
     salt,
+    cursorSub: cursorSub || "",
     createdAt: new Date().toISOString(),
   };
   users.push(user);
   saveUsers(users);
-  ensureDir(userDir(user.id));
-  writeJson(path.join(userDir(user.id), "config.json"), defaultConfig());
-  writeJson(path.join(userDir(user.id), "shots.json"), []);
+  bootstrapUserFiles(user.id);
   return publicUser(user);
+}
+
+/** Map a verified Cursor viewer onto a durable desk user (create or attach). */
+export function findOrCreateCursorUser({ cursorSub, email, name }) {
+  const sub = String(cursorSub || "").trim();
+  if (!sub) throw new Error("缺少 Cursor 身份");
+
+  const users = listUsers();
+  let user = users.find((u) => u.cursorSub === sub);
+  if (user) {
+    bootstrapUserFiles(user.id);
+    return user;
+  }
+
+  const normalizedEmail = String(email || "").trim().toLowerCase();
+  if (normalizedEmail) {
+    user = users.find((u) => u.email === normalizedEmail);
+    if (user) {
+      user.cursorSub = sub;
+      if (name) user.name = String(name).trim() || user.name;
+      saveUsers(users);
+      bootstrapUserFiles(user.id);
+      return user;
+    }
+  }
+
+  const digest = crypto.createHash("sha256").update(sub).digest("hex").slice(0, 12);
+  const placeholderEmail = normalizedEmail || `cursor-${digest}@users.local`;
+  const created = {
+    id: crypto.randomUUID(),
+    email: placeholderEmail,
+    name: String(name || "Creator").trim() || "Creator",
+    passwordHash: "",
+    salt: "",
+    cursorSub: sub,
+    createdAt: new Date().toISOString(),
+  };
+  users.push(created);
+  saveUsers(users);
+  bootstrapUserFiles(created.id);
+  return created;
 }
 
 export function publicUser(user) {

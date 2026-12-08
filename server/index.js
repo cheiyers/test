@@ -7,6 +7,7 @@ import { fileURLToPath } from "url";
 import {
   clearSessionCookie,
   loginUser,
+  loginWithCursorIdentity,
   logoutUser,
   readSessionToken,
   registerUser,
@@ -60,6 +61,7 @@ const isProd = process.env.NODE_ENV === "production";
 const port = Number(process.env.PORT || 8787);
 
 const app = express();
+app.set("trust proxy", 1);
 app.use(cors({ origin: true, credentials: true }));
 app.use(cookieParser());
 app.use(express.json({ limit: "8mb" }));
@@ -96,17 +98,36 @@ app.get("/api/health", (_req, res) => {
   res.json({ ok: true, service: "production-desk", auth: true, perModuleApis: true });
 });
 
-app.get("/api/me", (req, res) => {
-  const token = readSessionToken(req);
-  const session = getSession(token);
-  if (!session) return res.json({ user: null });
-  const user = findUserById(session.userId);
-  if (!user) {
-    destroySession(token);
-    clearSessionCookie(res);
+app.get("/api/me", async (req, res) => {
+  try {
+    const token = readSessionToken(req);
+    const session = getSession(token);
+    if (session) {
+      const user = findUserById(session.userId);
+      if (user) return res.json({ user: publicUser(user) });
+      destroySession(token);
+      clearSessionCookie(res);
+    }
+    // Do not auto-create a session here; AuthScreen / bootstrap calls /api/auth/cursor explicitly.
     return res.json({ user: null });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || "读取登录状态失败" });
   }
-  res.json({ user: publicUser(user) });
+});
+
+app.post("/api/auth/cursor", authLimiter, async (req, res) => {
+  try {
+    const user = await loginWithCursorIdentity(req, res);
+    if (!user) {
+      return res.status(401).json({
+        error: "未识别到 Cursor 登录身份，请从应用链接重新打开，或使用邮箱登录",
+        code: "CURSOR_IDENTITY_REQUIRED",
+      });
+    }
+    res.json({ ok: true, user });
+  } catch (error) {
+    res.status(500).json({ error: error.message || "Cursor 身份登录失败" });
+  }
 });
 
 app.post("/api/auth/register", authLimiter, (req, res) => {

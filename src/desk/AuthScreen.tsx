@@ -1,4 +1,5 @@
 import { FormEvent, useState } from "react";
+import { enterWithCursor } from "./api";
 
 type Mode = "login" | "register";
 
@@ -15,6 +16,19 @@ export function AuthScreen({ onSuccess, onBackHome }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  async function handleCursorEnter() {
+    setBusy(true);
+    setError("");
+    try {
+      await enterWithCursor();
+      onSuccess();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Cursor 身份登录失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -29,8 +43,16 @@ export function AuthScreen({ onSuccess, onBackHome }: Props) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      const json = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(json.error || "认证失败");
+      const contentType = response.headers.get("content-type") || "";
+      const json = contentType.includes("application/json")
+        ? await response.json().catch(() => ({}))
+        : {};
+      if (!response.ok) {
+        throw new Error(
+          (json as { error?: string }).error ||
+            `认证失败（${response.status}），请改用 Cursor 身份进入或重新注册`,
+        );
+      }
       onSuccess();
     } catch (err) {
       setError(err instanceof Error ? err.message : "认证失败");
@@ -47,14 +69,16 @@ export function AuthScreen({ onSuccess, onBackHome }: Props) {
       </div>
       <div className="auth-hero">
         <div className="hero-label reveal reveal-d1">MARKETEAM · AI VIDEO DESK</div>
-        <h1 className="hero-title gradient-title reveal reveal-d2">
-          {mode === "login" ? "登录后开始创作" : "注册你的工作台"}
-        </h1>
+        <h1 className="hero-title gradient-title reveal reveal-d2">进入你的工作台</h1>
         <p className="hero-copy reveal reveal-d3">
-          连接顶尖营销人才与 AI 成片能力：每人使用自己的 API 密钥，数据和镜头互相隔离。
+          私有应用已通过 Cursor 登录鉴权。优先使用 Cursor 身份进入；邮箱账号仅作备用。
         </p>
       </div>
       <div className="auth-card reveal reveal-d4">
+        <button className="btn btn-primary" type="button" disabled={busy} onClick={() => void handleCursorEnter()}>
+          {busy ? "处理中…" : "使用 Cursor 身份进入工作台"}
+        </button>
+        <p className="auth-or">或使用邮箱{mode === "login" ? "登录" : "注册"}</p>
         <form className="field-grid" onSubmit={handleSubmit}>
           {mode === "register" ? (
             <div className="field">
@@ -88,8 +112,8 @@ export function AuthScreen({ onSuccess, onBackHome }: Props) {
             />
           </div>
           {error ? <p className="error">{error}</p> : null}
-          <button className="btn btn-primary" type="submit" disabled={busy}>
-            {busy ? "处理中…" : mode === "login" ? "登录并进入工作台" : "注册并进入"}
+          <button className="btn btn-ghost" type="submit" disabled={busy}>
+            {busy ? "处理中…" : mode === "login" ? "邮箱登录" : "邮箱注册"}
           </button>
         </form>
         <button
@@ -100,7 +124,7 @@ export function AuthScreen({ onSuccess, onBackHome }: Props) {
             setError("");
           }}
         >
-          {mode === "login" ? "没有账号？去注册" : "已有账号？去登录"}
+          {mode === "login" ? "没有邮箱账号？去注册" : "已有邮箱账号？去登录"}
         </button>
         {onBackHome ? (
           <button className="auth-switch" type="button" onClick={onBackHome} style={{ display: "block", marginTop: 12 }}>

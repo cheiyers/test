@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   SetupStatus,
   User,
+  enterWithCursor,
   fetchMe,
   fetchSetup,
   fetchShots,
@@ -176,7 +177,15 @@ export default function DeskApp({ onBackHome }: DeskProps) {
   async function bootstrap() {
     setBootstrapping(true);
     try {
-      const me = await fetchMe();
+      let me = await fetchMe();
+      if (!me.user) {
+        try {
+          const synced = await enterWithCursor();
+          me = { user: synced.user };
+        } catch {
+          // Fall through to email/password AuthScreen when Cursor identity is unavailable.
+        }
+      }
       setUser(me.user);
       if (!me.user) {
         setBootstrapping(false);
