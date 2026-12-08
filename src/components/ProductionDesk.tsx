@@ -293,15 +293,26 @@ export function ProductionDesk() {
     setShots((currentShots) =>
       currentShots.map((item) => {
         if (item.id !== shot.id) return item
-        const changed = upstream.some((key) => key in patch && patch[key] !== item[key])
-        const scriptChanged = 'script' in patch && patch.script !== item.script
-        const recorded = mark && !item.recorded.includes(mark) ? [...item.recorded, mark] : item.recorded
-        const expired =
-          (changed || scriptChanged) && (item.frameNote || item.videoNote || item.voiceNote || item.scriptConfirmed)
-            ? { ...staleFlags, scriptConfirmed: false, storyboardConfirmed: false }
-            : null
-        if (expired) retireCut()
-        return { ...item, ...patch, ...expired, recorded }
+      const changed = upstream.some((key) => key in patch && patch[key] !== item[key])
+      const scriptChanged = 'script' in patch && patch.script !== item.script
+      const storyboardChanged = 'storyboard' in patch && patch.storyboard !== item.storyboard
+      const frameChanged = 'frameNote' in patch && patch.frameNote !== item.frameNote
+      const recorded = mark && !item.recorded.includes(mark) ? [...item.recorded, mark] : item.recorded
+      const expired =
+        (changed || scriptChanged) && (item.frameNote || item.videoNote || item.voiceNote || item.scriptConfirmed)
+          ? { ...staleFlags, scriptConfirmed: false, storyboardConfirmed: false }
+          : null
+      if (expired) retireCut()
+      let next: Shot = { ...item, ...patch, ...expired, recorded }
+      if (storyboardChanged && item.storyboardConfirmed && !expired) {
+        next = { ...next, storyboardConfirmed: false, frameConfirmed: false, frameStale: true, videoStale: true }
+        if (item.frameNote || item.videoNote) retireCut()
+      }
+      if (frameChanged && item.frameConfirmed && !expired) {
+        next = { ...next, frameConfirmed: false, videoStale: true }
+        if (item.videoNote) retireCut()
+      }
+      return next
       }),
     )
   }
@@ -570,6 +581,7 @@ export function ProductionDesk() {
               </div>
 
               <ModuleFields shot={shot} moduleId={moduleId} onChange={updateShot} />
+              <ResultPanel moduleId={moduleId} shot={shot} tasks={tasks} onChange={updateShot} />
               {moduleId === 'generate' ? (
                 <Timeline shots={shots} timeline={timeline} onChange={setTimeline} />
               ) : null}
@@ -775,25 +787,7 @@ function ModuleFields({
           文案{shot.scriptConfirmed ? '已确认' : '未确认'} · 分镜{shot.storyboardConfirmed ? '已确认' : '未确认'}
           {shot.videoStale || shot.voiceStale || shot.frameStale ? ' · 下游已过期' : ''}
         </p>
-        <label className="block text-xs text-[#A9B4C6]">
-          口播稿
-          <textarea
-            value={shot.script}
-            onChange={(event) => onChange({ script: event.target.value })}
-            rows={3}
-            className="mt-1 w-full resize-none rounded-lg border border-[#A9B4C6]/20 bg-[#0B0F16] px-3 py-2 text-sm text-[#F4EFE6] outline-none"
-          />
-        </label>
-        {shot.storyboard ? <p className="text-[#A9B4C6]">{shot.storyboard}</p> : null}
       </div>
-    )
-  }
-  if (moduleId === 'assets' && shot.frameNote) {
-    return (
-      <p className="mt-4 text-sm text-[#A9B4C6]">
-        {shot.frameNote}
-        {shot.frameConfirmed && !shot.frameStale ? ' · 已确认' : ' · 未确认'}
-      </p>
     )
   }
   if (moduleId === 'prompt') {
@@ -806,15 +800,119 @@ function ModuleFields({
       </div>
     )
   }
-  if (moduleId === 'generate' && (shot.videoNote || shot.voiceNote)) {
-    return (
-      <div className="mt-4 space-y-2 text-sm text-[#A9B4C6]">
-        {shot.videoNote ? <p>{shot.videoStale ? '视频已过期。' : shot.videoNote}</p> : <p>还没有视频。</p>}
-        {shot.voiceNote ? <p>{shot.voiceStale ? '配音已过期。' : shot.voiceNote}</p> : <p>还没有配音。</p>}
-      </div>
-    )
-  }
   return null
+}
+
+function ResultPanel({
+  moduleId,
+  shot,
+  tasks,
+  onChange,
+}: {
+  moduleId: ModuleId
+  shot: Shot
+  tasks: Task[]
+  onChange: (patch: Partial<Shot>) => void
+}) {
+  const slots = resultSlots(moduleId, shot, onChange)
+  return (
+    <div className="mt-5 space-y-3">
+      {slots.map((slot) => {
+        const task = slot.step ? tasks.find((item) => item.shotId === shot.id && item.step === slot.step) : undefined
+        const running = task?.status === '排队' || task?.status === '运行'
+        const shown = running && task ? task.result : slot.value
+        return (
+          <div key={slot.title} className="rounded-xl border border-[#E4C48A]/35 bg-[#0B0F16] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[10px] tracking-[0.18em] text-[#A9B4C6]">调用结果 · {slot.title}</p>
+              <p className="text-xs text-[#E4C48A]">{callStatus(task, slot.stale)}</p>
+            </div>
+            <p className="mt-2 text-xs leading-relaxed text-[#A9B4C6]">
+              {running
+                ? '这一步正在查询。结果回来之后，可以在下面改。'
+                : task
+                  ? '这是这次调用留下的结果，可以直接改。改动留在这个镜头里，不会自动再次调用。'
+                  : '这一步还没有调用外部接口。提交后，结果会留在这里。'}
+            </p>
+            <textarea
+              value={shown}
+              readOnly={Boolean(running)}
+              rows={4}
+              placeholder="提交后，结果出现在这里。"
+              onChange={(event) => slot.onChange(event.target.value)}
+              className="mt-3 w-full resize-none rounded-lg border border-[#A9B4C6]/20 bg-[#151A24] px-3 py-2 text-sm text-[#F4EFE6] outline-none read-only:opacity-70"
+            />
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function callStatus(task: Task | undefined, stale?: boolean) {
+  if (!task) return '未调用'
+  const staleMark = stale && task.status === '成功' ? ' · 已过期' : ''
+  if (task.status === '排队' || task.status === '运行' || task.status === '成功') {
+    return `${task.status} · 任务号 ${task.externalId}${staleMark}`
+  }
+  return `${task.status} · 任务号 ${task.externalId}`
+}
+
+function resultSlots(
+  moduleId: ModuleId,
+  shot: Shot,
+  onChange: (patch: Partial<Shot>) => void,
+): Array<{
+  title: string
+  step: Step | null
+  value: string
+  stale?: boolean
+  onChange: (value: string) => void
+}> {
+  if (moduleId === 'analyze') {
+    return [{ title: '选题', step: null, value: shot.brief, onChange: (brief) => onChange({ brief }) }]
+  }
+  if (moduleId === 'plan') {
+    return [
+      { title: '文案', step: 'script', value: shot.script, onChange: (script) => onChange({ script }) },
+      {
+        title: '分镜',
+        step: 'storyboard',
+        value: shot.storyboard,
+        onChange: (storyboard) => onChange({ storyboard }),
+      },
+    ]
+  }
+  if (moduleId === 'assets') {
+    return [
+      {
+        title: '关键帧',
+        step: 'frame',
+        value: shot.frameNote,
+        stale: shot.frameStale,
+        onChange: (frameNote) => onChange({ frameNote }),
+      },
+    ]
+  }
+  if (moduleId === 'prompt') {
+    return [{ title: '提示词', step: null, value: shot.prompt, onChange: (prompt) => onChange({ prompt }) }]
+  }
+  return [
+    {
+      title: '镜头视频',
+      step: 'video',
+      value: shot.videoNote,
+      stale: shot.videoStale,
+      onChange: (videoNote) => onChange({ videoNote }),
+    },
+    {
+      title: '配音',
+      step: 'voice',
+      value: shot.voiceNote,
+      stale: shot.voiceStale,
+      onChange: (voiceNote) => onChange({ voiceNote }),
+    },
+  ]
 }
 
 function Field({
