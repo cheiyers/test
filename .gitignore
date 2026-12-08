@@ -1,8 +1,6 @@
-node_modules/
-data/
-*.db
-*.db-*
+node_modules
+dist
+.data
 .DS_Store
-uploads/
-npm-debug.log*
-.env
+*.local
+.vite

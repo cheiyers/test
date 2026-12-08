@@ -1,23 +1,31 @@
 {
-  "name": "bom-scan-qc",
+  "name": "marketeam-studio",
+  "private": true,
   "version": "1.0.0",
-  "description": "基于 BOM 与订单的扫码质量监管系统",
-  "main": "server/index.js",
+  "type": "module",
   "scripts": {
-    "prestart": "node scripts/ensure-deps.js",
-    "start": "node server/index.js",
-    "dev": "node scripts/ensure-deps.js && node server/index.js",
-    "check": "node scripts/ensure-deps.js"
-  },
-  "engines": {
-    "node": ">=22.5"
+    "dev": "concurrently -k \"npm:dev:server\" \"npm:dev:client\"",
+    "dev:client": "vite",
+    "dev:server": "tsx --watch server/index.js",
+    "build": "tsc --noEmit && vite build",
+    "start": "NODE_ENV=production node --import tsx server/index.js",
+    "preview": "vite preview"
   },
   "dependencies": {
-    "bcryptjs": "^2.4.3",
+    "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "express": "^4.21.2",
-    "multer": "^2.2.0",
-    "uuid": "^11.0.5",
-    "xlsx": "^0.18.5"
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "tsx": "^4.23.15"
+  },
+  "devDependencies": {
+    "@types/cookie-parser": "^1.4.10",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.2",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0"
   }
 }
