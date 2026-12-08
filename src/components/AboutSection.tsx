@@ -63,7 +63,7 @@ export function AboutSection() {
           </p>
         </div>
         <p className="text-2xl leading-[1.3] font-normal text-[#321C04] sm:text-3xl md:text-4xl lg:text-[42px]">
-          密钥只留在设置页。文案、出图、视频和配音各选一家。上游一改，下游标为过期，已经生成的画面留在项目里。成片按镜头顺序拼接，并烧录字幕。
+          从一个选题走到成片，中间不再换网站。文案、分镜、关键帧、镜头和配音写在同一条镜头表上。你确认一步，下一步才开始；已经生成的画面留在项目里，最后按镜头顺序拼成片。
         </p>
       </div>
     </section>
