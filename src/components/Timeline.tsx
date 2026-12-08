@@ -198,9 +198,9 @@ export function Timeline({
   const overlayClips = timeline.picture.filter((id) => timeline.clips[id]?.overlay)
 
   return (
-    <div className="mt-5 rounded-xl border border-[#D9C4AA]/20 bg-[#1F1003] p-4">
+    <div className="mt-5 rounded-xl border border-[#A1A1AA]/20 bg-[#111111] p-4">
       <p className="text-sm">时间线</p>
-      <p className="mt-1 text-xs leading-relaxed text-[#D9C4AA]">
+      <p className="mt-1 text-xs leading-relaxed text-[#A1A1AA]">
         拖动某一轨只改变这一轨的顺序。裁切、转场、调色和替换留在选中的镜头上。
       </p>
       <div className="mt-4 space-y-3">
@@ -232,17 +232,17 @@ export function Timeline({
         />
       </div>
       {selected && selectedShot ? (
-        <div className="mt-4 grid gap-3 border-t border-[#D9C4AA]/15 pt-4 sm:grid-cols-2">
+        <div className="mt-4 grid gap-3 border-t border-[#A1A1AA]/15 pt-4 sm:grid-cols-2">
           <p className="sm:col-span-2 text-sm">
             {selectedShot.name}
-            <span className="ml-2 text-xs text-[#D9C4AA]">替换后保留入出点、转场和调色</span>
+            <span className="ml-2 text-xs text-[#A1A1AA]">替换后保留入出点、转场和调色</span>
           </p>
-          <label className="text-xs text-[#D9C4AA]">
+          <label className="text-xs text-[#A1A1AA]">
             替换素材
             <select
               value={selected.activeTakeId}
               onChange={(event) => patchClip({ activeTakeId: event.target.value })}
-              className="mt-1 w-full rounded-lg border border-[#D9C4AA]/20 bg-[#321C04] px-3 py-2 text-sm text-[#FFF9F2]"
+              className="mt-1 w-full rounded-lg border border-[#A1A1AA]/20 bg-[#1C1C1C] px-3 py-2 text-sm text-[#F4F4F5]"
             >
               {selected.takes.map((take) => (
                 <option key={take.id} value={take.id}>
@@ -281,12 +281,12 @@ export function Timeline({
             />
             按项目画幅裁画面
           </label>
-          <label className="text-xs text-[#D9C4AA]">
+          <label className="text-xs text-[#A1A1AA]">
             转场
             <select
               value={selected.transition}
               onChange={(event) => patchClip({ transition: event.target.value as TransitionKind })}
-              className="mt-1 w-full rounded-lg border border-[#D9C4AA]/20 bg-[#321C04] px-3 py-2 text-sm text-[#FFF9F2]"
+              className="mt-1 w-full rounded-lg border border-[#A1A1AA]/20 bg-[#1C1C1C] px-3 py-2 text-sm text-[#F4F4F5]"
             >
               <option value="cut">硬切</option>
               <option value="dissolve">叠化</option>
@@ -336,9 +336,9 @@ function TrackRow({
 }) {
   return (
     <div className="grid grid-cols-[52px_minmax(0,1fr)] items-center gap-2">
-      <span className="text-xs text-[#D9C4AA]">{label}</span>
+      <span className="text-xs text-[#A1A1AA]">{label}</span>
       <div className="flex gap-2 overflow-x-auto">
-        {order.length === 0 ? <span className="text-xs text-[#D9C4AA]">这一轨还是空的</span> : null}
+        {order.length === 0 ? <span className="text-xs text-[#A1A1AA]">这一轨还是空的</span> : null}
         {order.map((id) => {
           const shot = shots.find((item) => item.id === id)
           const clip = clips[id]
@@ -360,18 +360,18 @@ function TrackRow({
                 onDrop(track, id, event.dataTransfer.getData('text/plain'))
               }}
               onClick={() => onSelect(id)}
-              className={`min-w-[140px] rounded-lg border bg-[#321C04] p-2 text-left ${
-                selectedId === id ? 'border-[#F6E4CF]' : 'border-[#D9C4AA]/25'
+              className={`min-w-[140px] rounded-lg border bg-[#1C1C1C] p-2 text-left ${
+                selectedId === id ? 'border-[#FFFFFF]' : 'border-[#A1A1AA]/25'
               }`}
             >
               {track === 'picture' || label === '画面二' ? (
                 <span
-                  className="mb-2 block h-2 rounded-full bg-[#F6E4CF]"
+                  className="mb-2 block h-2 rounded-full bg-[#FFFFFF]"
                   style={{ filter: gradeFilter(clip) }}
                 />
               ) : null}
               <span className="block text-sm">{shot.name}</span>
-              <span className="mt-1 block text-[11px] text-[#D9C4AA]">
+              <span className="mt-1 block text-[11px] text-[#A1A1AA]">
                 {clip.inPoint.toFixed(1)}–{clip.outPoint.toFixed(1)} 秒
                 {clip.transition === 'dissolve' ? ' · 叠化' : ' · 硬切'}
               </span>
@@ -383,7 +383,7 @@ function TrackRow({
                       event.stopPropagation()
                       onMove(track, id, -1)
                     }}
-                    className="text-xs text-[#F6E4CF]"
+                    className="text-xs text-[#FFFFFF]"
                   >
                     前移
                   </button>
@@ -393,7 +393,7 @@ function TrackRow({
                       event.stopPropagation()
                       onMove(track, id, 1)
                     }}
-                    className="text-xs text-[#F6E4CF]"
+                    className="text-xs text-[#FFFFFF]"
                   >
                     后移
                   </button>
@@ -425,7 +425,7 @@ function NumberField({
   onChange: (value: number) => void
 }) {
   return (
-    <label className="text-xs text-[#D9C4AA]">
+    <label className="text-xs text-[#A1A1AA]">
       {label}
       <input
         type="number"
@@ -439,7 +439,7 @@ function NumberField({
           if (Number.isNaN(next)) return
           onChange(Math.min(max, Math.max(min, next)))
         }}
-        className="mt-1 w-full rounded-lg border border-[#D9C4AA]/20 bg-[#321C04] px-3 py-2 text-sm text-[#FFF9F2] outline-none disabled:opacity-40"
+        className="mt-1 w-full rounded-lg border border-[#A1A1AA]/20 bg-[#1C1C1C] px-3 py-2 text-sm text-[#F4F4F5] outline-none disabled:opacity-40"
       />
     </label>
   )
@@ -455,7 +455,7 @@ function Slider({
   onChange: (value: number) => void
 }) {
   return (
-    <label className="text-xs text-[#D9C4AA]">
+    <label className="text-xs text-[#A1A1AA]">
       {label} {value}
       <input
         type="range"
@@ -463,7 +463,7 @@ function Slider({
         max={50}
         value={value}
         onChange={(event) => onChange(Number(event.target.value))}
-        className="mt-2 w-full accent-[#F6E4CF]"
+        className="mt-2 w-full accent-[#FFFFFF]"
       />
     </label>
   )

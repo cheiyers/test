@@ -30,7 +30,12 @@ export function Navbar() {
   return (
     <nav ref={rootRef} className="absolute top-6 left-1/2 z-50 -translate-x-1/2">
       <div className="flex items-center gap-4 rounded-full bg-white px-5 py-2.5 shadow-lg">
-        <span className="text-lg font-bold tracking-tight text-black">Drift.</span>
+        <span
+          className="text-[26px] leading-none text-black"
+          style={{ fontFamily: "'Instrument Serif', serif", fontStyle: 'italic', letterSpacing: '0.12em' }}
+        >
+          BUILDER
+        </span>
         <button
           type="button"
           className="relative h-4 w-5"
