@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Clapperboard, Code2, Image, MessageSquare, Plus, Scan } from 'lucide-react'
+import { deleteMedia, getMedia, putMedia } from '../media.ts'
 import { claimTask, resumeRunning, taskKey, type Step, type Task } from '../studio.ts'
 import {
   describeExport,
@@ -29,6 +30,10 @@ type Shot = {
   camera: string
   videoNote: string
   voiceNote: string
+  frameMediaId: string
+  videoMediaId: string
+  voiceMediaId: string
+  library: MediaWork[]
   scriptConfirmed: boolean
   storyboardConfirmed: boolean
   frameConfirmed: boolean
@@ -38,11 +43,22 @@ type Shot = {
   recorded: ModuleId[]
 }
 
+type MediaRole = 'frame' | 'video' | 'voice'
+
+type MediaWork = {
+  id: string
+  name: string
+  mime: string
+  role: MediaRole
+}
+
 type OutputItem = {
   id: string
   shotName: string
   kind: string
   text: string
+  mediaId?: string
+  mediaMime?: string
   files?: Array<{ name: string; content: string; mime: string }>
 }
 
@@ -90,6 +106,10 @@ function initialDesk(): SavedDesk {
 function hydrateShot(shot: Shot): Shot {
   return {
     ...shot,
+    frameMediaId: shot.frameMediaId ?? '',
+    videoMediaId: shot.videoMediaId ?? '',
+    voiceMediaId: shot.voiceMediaId ?? '',
+    library: shot.library ?? [],
     scriptConfirmed: shot.scriptConfirmed ?? false,
     storyboardConfirmed: shot.storyboardConfirmed ?? false,
     frameConfirmed: shot.frameConfirmed ?? false,
@@ -210,6 +230,10 @@ function emptyShot(index: number): Shot {
     camera: '',
     videoNote: '',
     voiceNote: '',
+    frameMediaId: '',
+    videoMediaId: '',
+    voiceMediaId: '',
+    library: [],
     scriptConfirmed: false,
     storyboardConfirmed: false,
     frameConfirmed: false,
@@ -581,7 +605,26 @@ export function ProductionDesk() {
               </div>
 
               <ModuleFields shot={shot} moduleId={moduleId} onChange={updateShot} />
-              <ResultPanel moduleId={moduleId} shot={shot} tasks={tasks} onChange={updateShot} />
+              <ResultPanel
+                moduleId={moduleId}
+                shot={shot}
+                tasks={tasks}
+                onChange={updateShot}
+                onNotice={setNotice}
+                onUseVideo={() => {
+                  setTimeline((current) => {
+                    const clip = current.clips[shot.id]
+                    if (!clip) return current
+                    return { ...current, clips: { ...current.clips, [shot.id]: recordGeneration(clip) } }
+                  })
+                }}
+                onUploaded={(kind, text, mediaId, mediaMime) => {
+                  setOutputs((items) => [
+                    { id: `${Date.now()}`, shotName: shot.name, kind, text, mediaId, mediaMime },
+                    ...items,
+                  ])
+                }}
+              />
               {moduleId === 'generate' ? (
                 <Timeline shots={shots} timeline={timeline} onChange={setTimeline} />
               ) : null}
@@ -808,15 +851,104 @@ function ResultPanel({
   shot,
   tasks,
   onChange,
+  onNotice,
+  onUseVideo,
+  onUploaded,
 }: {
   moduleId: ModuleId
   shot: Shot
   tasks: Task[]
-  onChange: (patch: Partial<Shot>) => void
+  onChange: (patch: Partial<Shot>, mark?: ModuleId) => void
+  onNotice: (message: string) => void
+  onUseVideo: () => void
+  onUploaded: (kind: string, text: string, mediaId: string, mediaMime: string) => void
 }) {
   const slots = resultSlots(moduleId, shot, onChange)
+  const upload = async (file: File) => {
+    const role = mediaRole(file.type)
+    if (!role) {
+      onNotice('这个文件看不了。请上传图片、视频或音频。')
+      return
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      onNotice('文件超过 20MB，先换小一点的。')
+      return
+    }
+    const id = `work-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    await putMedia(id, file)
+    const item: MediaWork = { id, name: file.name, mime: file.type, role }
+    const library = [...shot.library, item]
+    if (role === 'frame') {
+      onChange(
+        { library, frameMediaId: id, frameNote: file.name, frameStale: false, frameConfirmed: false },
+        'assets',
+      )
+    } else if (role === 'video') {
+      onChange({ library, videoMediaId: id, videoNote: file.name, videoStale: false }, 'assets')
+      onUseVideo()
+    } else {
+      onChange({ library, voiceMediaId: id, voiceNote: file.name, voiceStale: false }, 'assets')
+    }
+    onUploaded('上传的作品', file.name, id, file.type)
+    onNotice(`已放进素材，可以直接看：${file.name}`)
+  }
+  const removeWork = (item: MediaWork) => {
+    void deleteMedia(item.id)
+    const patch: Partial<Shot> = { library: shot.library.filter((work) => work.id !== item.id) }
+    if (shot.frameMediaId === item.id) {
+      patch.frameMediaId = ''
+      if (shot.frameNote === item.name) patch.frameNote = ''
+    }
+    if (shot.videoMediaId === item.id) {
+      patch.videoMediaId = ''
+      if (shot.videoNote === item.name) patch.videoNote = ''
+    }
+    if (shot.voiceMediaId === item.id) {
+      patch.voiceMediaId = ''
+      if (shot.voiceNote === item.name) patch.voiceNote = ''
+    }
+    onChange(patch)
+  }
   return (
     <div className="mt-5 space-y-3">
+      {moduleId === 'assets' ? (
+        <div className="rounded-xl border border-[#A9B4C6]/25 bg-[#0B0F16] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-[10px] tracking-[0.18em] text-[#A9B4C6]">自己的作品</p>
+            <label className="cursor-pointer rounded-full bg-[#E4C48A] px-4 py-2 text-sm text-[#1A140C]">
+              上传
+              <input
+                type="file"
+                accept="image/*,video/*,audio/*"
+                className="hidden"
+                onChange={(event) => {
+                  const file = event.target.files?.[0]
+                  event.target.value = ''
+                  if (file) void upload(file)
+                }}
+              />
+            </label>
+          </div>
+          <p className="mt-2 text-xs leading-relaxed text-[#A9B4C6]">
+            图片归到关键帧，视频归到镜头视频，音频归到配音。上传后可以在对应结果里直接看。
+          </p>
+          {shot.library.length > 0 ? (
+            <ul className="mt-3 space-y-3">
+              {shot.library.map((item) => (
+                <li key={item.id} className="rounded-lg border border-[#A9B4C6]/15 bg-[#151A24] p-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="text-sm">{item.name}</p>
+                    <button type="button" onClick={() => removeWork(item)} className="text-xs text-[#A9B4C6]">
+                      移除
+                    </button>
+                  </div>
+                  <MediaView id={item.id} mime={item.mime} name={item.name} />
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
       {slots.map((slot) => {
         const task = slot.step ? tasks.find((item) => item.shotId === shot.id && item.step === slot.step) : undefined
         const running = task?.status === '排队' || task?.status === '运行'
@@ -834,6 +966,16 @@ function ResultPanel({
                   ? '这是这次调用留下的结果，可以直接改。改动留在这个镜头里，不会自动再次调用。'
                   : '这一步还没有调用外部接口。提交后，结果会留在这里。'}
             </p>
+            {!running && (shown || slot.mediaId) ? (
+              <div className="mt-3 rounded-lg border border-[#E4C48A]/25 bg-[#151A24] p-3">
+                <p className="text-[10px] tracking-[0.18em] text-[#E4C48A]">完成的作品</p>
+                {slot.mediaId ? (
+                  <MediaView id={slot.mediaId} mime={slot.mediaMime || ''} name={shown || slot.title} />
+                ) : (
+                  <p className="mt-2 text-sm leading-relaxed whitespace-pre-wrap">{shown}</p>
+                )}
+              </div>
+            ) : null}
             <textarea
               value={shown}
               readOnly={Boolean(running)}
@@ -867,8 +1009,11 @@ function resultSlots(
   step: Step | null
   value: string
   stale?: boolean
+  mediaId?: string
+  mediaMime?: string
   onChange: (value: string) => void
 }> {
+  const mediaFor = (role: MediaRole) => shot.library.find((item) => item.id === mediaIdFor(shot, role))
   if (moduleId === 'analyze') {
     return [{ title: '选题', step: null, value: shot.brief, onChange: (brief) => onChange({ brief }) }]
   }
@@ -884,12 +1029,15 @@ function resultSlots(
     ]
   }
   if (moduleId === 'assets') {
+    const media = mediaFor('frame')
     return [
       {
         title: '关键帧',
         step: 'frame',
         value: shot.frameNote,
         stale: shot.frameStale,
+        mediaId: shot.frameMediaId,
+        mediaMime: media?.mime,
         onChange: (frameNote) => onChange({ frameNote }),
       },
     ]
@@ -897,12 +1045,16 @@ function resultSlots(
   if (moduleId === 'prompt') {
     return [{ title: '提示词', step: null, value: shot.prompt, onChange: (prompt) => onChange({ prompt }) }]
   }
+  const video = mediaFor('video')
+  const voice = mediaFor('voice')
   return [
     {
       title: '镜头视频',
       step: 'video',
       value: shot.videoNote,
       stale: shot.videoStale,
+      mediaId: shot.videoMediaId,
+      mediaMime: video?.mime,
       onChange: (videoNote) => onChange({ videoNote }),
     },
     {
@@ -910,9 +1062,49 @@ function resultSlots(
       step: 'voice',
       value: shot.voiceNote,
       stale: shot.voiceStale,
+      mediaId: shot.voiceMediaId,
+      mediaMime: voice?.mime,
       onChange: (voiceNote) => onChange({ voiceNote }),
     },
   ]
+}
+
+function mediaIdFor(shot: Shot, role: MediaRole) {
+  if (role === 'frame') return shot.frameMediaId
+  if (role === 'video') return shot.videoMediaId
+  return shot.voiceMediaId
+}
+
+function mediaRole(mime: string): MediaRole | null {
+  if (mime.startsWith('image/')) return 'frame'
+  if (mime.startsWith('video/')) return 'video'
+  if (mime.startsWith('audio/')) return 'voice'
+  return null
+}
+
+function MediaView({ id, mime, name }: { id: string; mime: string; name: string }) {
+  const [url, setUrl] = useState('')
+  useEffect(() => {
+    let alive = true
+    let objectUrl = ''
+    getMedia(id)
+      .then((blob) => {
+        if (!blob || !alive) return
+        objectUrl = URL.createObjectURL(blob)
+        setUrl(objectUrl)
+      })
+      .catch(() => {
+        if (alive) setUrl('')
+      })
+    return () => {
+      alive = false
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [id])
+  if (!url) return <p className="mt-2 text-xs text-[#A9B4C6]">正在打开 {name}</p>
+  if (mime.startsWith('video/')) return <video src={url} controls className="mt-2 max-h-80 w-full rounded-lg" />
+  if (mime.startsWith('audio/')) return <audio src={url} controls className="mt-2 w-full" />
+  return <img src={url} alt={name} className="mt-2 max-h-80 w-full rounded-lg object-contain" />
 }
 
 function Field({
@@ -1009,6 +1201,7 @@ function OutputsPanel({ items }: { items: OutputItem[] }) {
                 {item.shotName} · {item.kind}
               </p>
               <p className="mt-2 text-sm leading-relaxed whitespace-pre-wrap">{item.text}</p>
+              {item.mediaId ? <MediaView id={item.mediaId} mime={item.mediaMime || ''} name={item.text} /> : null}
               {item.files?.map((file) => (
                 <button
                   key={file.name}
