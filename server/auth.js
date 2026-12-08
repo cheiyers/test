@@ -1,5 +1,4 @@
 import crypto from "crypto";
-import { getIdentity } from "../cursor/identity.ts";
 import {
   createSession,
   createUser,
@@ -11,6 +10,16 @@ import {
   publicUser,
   setUserPassword,
 } from "./store.js";
+
+async function getIdentity(req) {
+  try {
+    const mod = await import("../cursor/identity.ts");
+    return await mod.getIdentity(req);
+  } catch (error) {
+    console.warn("[desk] cursor identity unavailable:", error?.message || error);
+    return { verified: false, reason: "unavailable" };
+  }
+}
 
 const COOKIE = "desk_session";
 const OPT_OUT = "desk_opt_out";

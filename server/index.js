@@ -452,6 +452,9 @@ app.get("/api/module/generate/:taskId", requireAuth, moduleLimiter, async (req, 
 
 if (isProd) {
   const dist = path.join(root, "dist");
+  if (!fs.existsSync(path.join(dist, "index.html"))) {
+    console.warn("[desk] dist/ missing — run npm run build before start");
+  }
   app.use(express.static(dist));
   app.get("*", (req, res, next) => {
     if (req.path.startsWith("/api")) return next();
@@ -459,9 +462,15 @@ if (isProd) {
   });
 }
 
+// Always return JSON for unknown API routes (never HTML 404 pages).
+app.use("/api", (req, res) => {
+  res.status(404).json({ error: `接口不存在: ${req.method} ${req.path}`, code: "NOT_FOUND" });
+});
+
 const host = process.env.HOST || (isProd ? "0.0.0.0" : "127.0.0.1");
 app.listen(port, host, () => {
   console.log(`[desk] API listening on http://${host}:${port}`);
+  console.log(`[desk] auth routes: /api/auth/login /api/auth/register /api/auth/cursor`);
   if (!fs.existsSync(path.join(root, ".data"))) {
     fs.mkdirSync(path.join(root, ".data"), { recursive: true });
   }

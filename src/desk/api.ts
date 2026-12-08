@@ -106,10 +106,13 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     ? await response.json().catch(() => ({}))
     : {};
   if (!response.ok) {
-    const err = new Error(
-      (json as { error?: string }).error ||
-        `请求失败 (${response.status})${contentType.includes("json") ? "" : "：服务未返回 JSON"}`,
-    ) as Error & { code?: string };
+    const fallback =
+      response.status === 404
+        ? "登录接口未找到 (404)。请确认应用已重新发布且服务端已启动"
+        : `请求失败 (${response.status})${contentType.includes("json") ? "" : "：服务未返回 JSON"}`;
+    const err = new Error((json as { error?: string }).error || fallback) as Error & {
+      code?: string;
+    };
     err.code = (json as { code?: string }).code;
     throw err;
   }
