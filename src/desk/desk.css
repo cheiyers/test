@@ -56,10 +56,12 @@ button {
 .desk {
   position: relative;
   min-height: 100vh;
-  width: min(1180px, calc(100% - 2rem));
-  margin: 0 auto;
-  padding: 1.1rem 0 3.5rem;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 1.1rem 1.25rem 2.5rem;
   isolation: isolate;
+  box-sizing: border-box;
 }
 
 .ambient {
@@ -228,24 +230,32 @@ button {
 }
 
 .dashboard-wrap {
-  margin-top: 0.4rem;
-  padding-bottom: 1rem;
+  width: 100%;
+  max-width: none;
+  margin: 0.4rem 0 0;
+  padding-bottom: 0.5rem;
 }
 
-.tilt-scene {
+.tilt-scene,
+.dashboard-tilt {
   position: relative;
+  width: 100%;
+  max-width: none;
 }
 
 .tilt-card {
   position: relative;
+  width: 100%;
+  max-width: none;
+  box-sizing: border-box;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 22px;
+  border-radius: 18px;
   background:
     linear-gradient(180deg, rgba(18, 20, 28, 0.92), rgba(6, 6, 8, 0.96));
   box-shadow:
     0 24px 60px rgba(0, 0, 0, 0.45),
     0 0 0 1px rgba(160, 104, 255, 0.08);
-  padding: 1rem 1rem 1.15rem;
+  padding: 1rem 1.15rem 1.25rem;
   transition:
     border-color 280ms ease,
     box-shadow 280ms ease;
@@ -1222,6 +1232,10 @@ button {
 }
 
 @media (max-width: 980px) {
+  .desk {
+    padding: 1rem 0.85rem 2rem;
+  }
+
   .desk-float-nav {
     justify-content: center;
   }
@@ -1258,6 +1272,15 @@ button {
 }
 
 @media (max-width: 560px) {
+  .desk {
+    padding: 0.85rem 0.6rem 1.5rem;
+  }
+
+  .tilt-card {
+    border-radius: 14px;
+    padding: 0.85rem;
+  }
+
   .module-row {
     grid-template-columns: 1fr;
   }
