@@ -9,11 +9,10 @@ const LOGO =
   "https://polo-pecan-73837341.figma.site/_assets/v11/17ae538989a509947a8de3892c644664895e69b1.png";
 
 type Props = {
-  onLogin?: () => void;
   onJoin?: () => void;
 };
 
-export function Header({ onLogin, onJoin }: Props) {
+export function Header({ onJoin }: Props) {
   return (
     <header className="site-header anim-fade-down">
       <div className="header-inner">
@@ -30,9 +29,6 @@ export function Header({ onLogin, onJoin }: Props) {
           </nav>
         </div>
         <div className="header-right">
-          <button type="button" className="login-link" onClick={onLogin}>
-            登录
-          </button>
           <div className="btn-border-wrap">
             <button className="pill-btn join-btn" type="button" onClick={onJoin}>
               <span>开始创作</span>

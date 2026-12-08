@@ -108,7 +108,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     const fallback =
       response.status === 404
-        ? "登录接口未找到 (404)。请确认应用已重新发布且服务端已启动"
+        ? "接口未找到 (404)。请确认应用已重新发布且服务端已启动"
         : `请求失败 (${response.status})${contentType.includes("json") ? "" : "：服务未返回 JSON"}`;
     const err = new Error((json as { error?: string }).error || fallback) as Error & {
       code?: string;
@@ -127,24 +127,17 @@ export function fetchMe() {
   return request<{ user: User | null }>("/api/me");
 }
 
-export function enterWithCursor() {
-  return request<{ ok: boolean; user: User; token?: string }>("/api/auth/cursor", {
+export function enterAsGuest() {
+  return request<{ ok: boolean; user: User; token?: string }>("/api/auth/guest", {
     method: "POST",
     body: "{}",
   });
 }
 
-export function register(email: string, password: string, name?: string) {
-  return request<{ ok: boolean; user: User; token?: string; reclaimed?: boolean }>("/api/auth/register", {
+export function enterWithCursor() {
+  return request<{ ok: boolean; user: User; token?: string; guest?: boolean }>("/api/auth/cursor", {
     method: "POST",
-    body: JSON.stringify({ email, password, name }),
-  });
-}
-
-export function login(email: string, password: string) {
-  return request<{ ok: boolean; user: User; token?: string }>("/api/auth/login", {
-    method: "POST",
-    body: JSON.stringify({ email, password }),
+    body: "{}",
   });
 }
 

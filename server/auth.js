@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import {
+  createGuestUser,
   createSession,
   createUser,
   destroySession,
@@ -118,6 +119,29 @@ export async function loginWithCursorIdentity(req, res) {
   return result;
 }
 
+/** Ensure a desk session exists; mint a guest user when login/register is disabled. */
+export function ensureGuestSession(req, res) {
+  clearLogoutOptOut(res);
+  const token = readSessionToken(req);
+  const session = getSession(token);
+  if (session) {
+    const user = findUserById(session.userId);
+    if (user) {
+      req.user = publicUser(user);
+      req.sessionToken = token;
+      return { user: publicUser(user), token };
+    }
+    destroySession(token);
+    clearSessionCookie(res);
+  }
+  const user = createGuestUser();
+  const newToken = createSession(user.id);
+  setSessionCookie(res, newToken);
+  req.user = user;
+  req.sessionToken = newToken;
+  return { user, token: newToken };
+}
+
 export async function requireAuth(req, res, next) {
   try {
     const token = readSessionToken(req);
@@ -132,7 +156,11 @@ export async function requireAuth(req, res, next) {
       destroySession(token);
       clearSessionCookie(res);
     }
-    return res.status(401).json({ error: "请先登录", code: "UNAUTHORIZED" });
+    // Login/register UI removed — auto-provision a guest instead of 401.
+    const guest = ensureGuestSession(req, res);
+    req.user = guest.user;
+    req.sessionToken = guest.token;
+    return next();
   } catch (error) {
     return res.status(500).json({ error: error.message || "认证失败", code: "AUTH_ERROR" });
   }

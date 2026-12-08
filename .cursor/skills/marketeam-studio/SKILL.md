@@ -49,19 +49,21 @@ Dev: `npm run dev` (Vite) + API as configured in package scripts.
 
 ## Auth model (do not regress)
 
+- **Login / register UI removed.** Desk entry mints an anonymous guest via `POST /api/auth/guest`.
 - Sessions: `desk_session` cookie **and** `x-desk-session` / localStorage token for cross-origin published apps.
-- Flows: email register → login; optional Cursor identity link via `/api/auth/cursor` (soft-load identity; never crash boot if missing).
-- **No password reclaim / takeover**: never reintroduce “Cursor user reclaim existing email password”. That was a critical authz bug and blocked publish review.
-- AuthScreen is **email-first**; do not auto-skip register with Cursor-only login.
-- Private publish: only Cursor-signed-in viewers pass the gate until the user sets **Public** in Publish Settings (agents cannot force make-public when review blocks it).
+- `requireAuth` auto-provisions a guest if no session (do not bring back a hard 401 login wall on the desk).
+- `/api/auth/login` and `/api/auth/register` return **410 AUTH_DISABLED** — do not rebuild AuthScreen unless product asks.
+- Optional Cursor identity via `/api/auth/cursor` (falls back to guest). Soft-load identity; never crash boot if missing.
+- **No password reclaim / takeover** if email auth is ever re-enabled.
+- Private publish: only Cursor-signed-in viewers pass the Cursor Apps gate until the user sets **Public**.
 
 ### Auth API
 
-- `POST /api/auth/register` `{ email, password }`
-- `POST /api/auth/login` `{ email, password }`
-- `POST /api/auth/cursor` — link / mint session from Cursor identity
+- `POST /api/auth/guest` — mint / resume anonymous desk session
+- `POST /api/auth/cursor` — Cursor identity or guest fallback
 - `POST /api/auth/logout`
 - `GET /api/me`
+- `POST /api/auth/login|register` → 410 disabled
 
 All `/api/*` must return **JSON** (including 404). Never fall through to SPA HTML for API routes.
 

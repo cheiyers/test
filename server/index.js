@@ -5,15 +5,12 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import {
-  clearLogoutOptOut,
   clearSessionCookie,
-  loginUser,
+  ensureGuestSession,
   loginWithCursorIdentity,
   logoutUser,
   readSessionToken,
-  registerUser,
   requireAuth,
-  setSessionCookie,
 } from "./auth.js";
 import {
   capabilityStatus,
@@ -138,7 +135,17 @@ app.get("/api/me", async (req, res) => {
     }
     return res.json({ user: null });
   } catch (error) {
-    return res.status(500).json({ error: error.message || "读取登录状态失败" });
+    return res.status(500).json({ error: error.message || "读取会话失败" });
+  }
+});
+
+/** Mint or resume an anonymous guest session (login/register UI removed). */
+app.post("/api/auth/guest", authLimiter, (req, res) => {
+  try {
+    const result = ensureGuestSession(req, res);
+    res.json({ ok: true, user: result.user, token: result.token });
+  } catch (error) {
+    res.status(500).json({ error: error.message || "访客会话创建失败" });
   }
 });
 
@@ -146,39 +153,21 @@ app.post("/api/auth/cursor", authLimiter, async (req, res) => {
   try {
     const result = await loginWithCursorIdentity(req, res);
     if (!result?.user) {
-      return res.status(401).json({
-        error: "未识别到 Cursor 登录身份，请从应用链接重新打开，或使用邮箱登录",
-        code: "CURSOR_IDENTITY_REQUIRED",
-      });
+      const guest = ensureGuestSession(req, res);
+      return res.json({ ok: true, user: guest.user, token: guest.token, guest: true });
     }
     res.json({ ok: true, user: result.user, token: result.token });
   } catch (error) {
-    res.status(500).json({ error: error.message || "Cursor 身份登录失败" });
+    res.status(500).json({ error: error.message || "Cursor 身份进入失败" });
   }
 });
 
-app.post("/api/auth/register", authLimiter, async (req, res) => {
-  try {
-    const { user, token, reclaimed } = await registerUser(req, req.body || {});
-    clearLogoutOptOut(res);
-    setSessionCookie(res, token);
-    res.json({ ok: true, user, token, reclaimed: Boolean(reclaimed) });
-  } catch (error) {
-    const message = error?.message || "注册失败";
-    const status = /已注册|有效邮箱|密码|重置/.test(message) ? 400 : 500;
-    res.status(status).json({ error: message });
-  }
+app.post("/api/auth/register", (_req, res) => {
+  res.status(410).json({ error: "注册已关闭，请直接进入工作台", code: "AUTH_DISABLED" });
 });
 
-app.post("/api/auth/login", authLimiter, (req, res) => {
-  try {
-    const { user, token } = loginUser(req.body || {});
-    clearLogoutOptOut(res);
-    setSessionCookie(res, token);
-    res.json({ ok: true, user, token });
-  } catch (error) {
-    res.status(400).json({ error: error.message || "登录失败" });
-  }
+app.post("/api/auth/login", (_req, res) => {
+  res.status(410).json({ error: "登录已关闭，请直接进入工作台", code: "AUTH_DISABLED" });
 });
 
 app.post("/api/auth/logout", (req, res) => {
@@ -475,7 +464,7 @@ app.use("/api", (req, res) => {
 const host = process.env.HOST || (isProd ? "0.0.0.0" : "127.0.0.1");
 app.listen(port, host, () => {
   console.log(`[desk] API listening on http://${host}:${port}`);
-  console.log(`[desk] auth routes: /api/auth/login /api/auth/register /api/auth/cursor`);
+  console.log(`[desk] auth routes: /api/auth/guest /api/auth/cursor (login/register disabled)`);
   if (!fs.existsSync(path.join(root, ".data"))) {
     fs.mkdirSync(path.join(root, ".data"), { recursive: true });
   }

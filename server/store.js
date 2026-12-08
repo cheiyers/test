@@ -142,6 +142,7 @@ export function createUser({ email, passwordHash, salt, name, cursorSub }) {
     passwordHash,
     salt,
     cursorSub: cursorSub || "",
+    guest: false,
     createdAt: new Date().toISOString(),
   };
   users.push(user);
@@ -177,12 +178,34 @@ export function findOrCreateCursorUser({ cursorSub, email, name }) {
     passwordHash: "",
     salt: "",
     cursorSub: sub,
+    guest: false,
     createdAt: new Date().toISOString(),
   };
   users.push(created);
   saveUsers(users);
   bootstrapUserFiles(created.id);
   return created;
+}
+
+/** Anonymous desk visitor — no email/password. Used when login/register UI is disabled. */
+export function createGuestUser() {
+  const id = crypto.randomUUID();
+  const short = id.replace(/-/g, "").slice(0, 8);
+  const users = listUsers();
+  const user = {
+    id,
+    email: `guest-${short}@local`,
+    name: "访客",
+    passwordHash: "",
+    salt: "",
+    cursorSub: "",
+    guest: true,
+    createdAt: new Date().toISOString(),
+  };
+  users.push(user);
+  saveUsers(users);
+  bootstrapUserFiles(user.id);
+  return publicUser(user);
 }
 
 export function publicUser(user) {

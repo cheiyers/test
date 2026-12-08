@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   SetupStatus,
   User,
+  enterAsGuest,
   fetchMe,
   fetchSetup,
   fetchShots,
@@ -15,7 +16,6 @@ import {
   saveSetup,
   saveShots,
 } from "./api";
-import { AuthScreen } from "./AuthScreen";
 import { GraphModuleRail } from "./GraphModuleRail";
 import { ModuleWorkspace, ModuleId } from "./ModuleWorkspace";
 import { SetupModal } from "./SetupModal";
@@ -177,11 +177,15 @@ export default function DeskApp({ onBackHome }: DeskProps) {
   async function bootstrap() {
     setBootstrapping(true);
     try {
-      // Do not auto-enter via Cursor here — that skipped the email register screen.
-      const me = await fetchMe();
+      let me = await fetchMe();
+      if (!me.user) {
+        const guest = await enterAsGuest();
+        me = { user: guest.user };
+      }
       setUser(me.user);
       if (!me.user) {
         setBootstrapping(false);
+        setError("无法创建工作台会话，请刷新重试");
         return;
       }
       const [status, shotRes] = await Promise.all([fetchSetup(), fetchShots<Shot>()]);
@@ -195,8 +199,9 @@ export default function DeskApp({ onBackHome }: DeskProps) {
         await saveShots(initial);
       }
       persistReady.current = true;
-    } catch {
+    } catch (err) {
       setUser(null);
+      setError(err instanceof Error ? err.message : "工作台加载失败");
     } finally {
       setBootstrapping(false);
     }
@@ -371,8 +376,8 @@ export default function DeskApp({ onBackHome }: DeskProps) {
       const code = (err as { code?: string })?.code;
       if (code === "SETUP_REQUIRED" || code === "JIMENG_SETUP_REQUIRED") setShowSetup(true);
       if (code === "UNAUTHORIZED") {
-        setUser(null);
-        setError("登录已失效，请重新登录");
+        setError("会话失效，正在重新进入…");
+        void bootstrap();
         return;
       }
       setError(err instanceof Error ? err.message : "模块执行失败");
@@ -397,7 +402,29 @@ export default function DeskApp({ onBackHome }: DeskProps) {
   }
 
   if (!user) {
-    return <AuthScreen onSuccess={() => void bootstrap()} onBackHome={onBackHome} />;
+    return (
+      <div className="auth-shell">
+        <div className="ambient" aria-hidden="true">
+          <span className="beam beam-tl" />
+          <span className="beam beam-tr" />
+        </div>
+        <div className="auth-card reveal reveal-d1">
+          <div className="auth-brand">MARKETEAM · PRODUCTION DESK</div>
+          <h1 className="gradient-title">工作台暂时不可用</h1>
+          <p className="auth-lead">{error || "请刷新页面重试"}</p>
+          <div className="auth-actions" style={{ display: "flex", gap: 12, marginTop: 16 }}>
+            <button className="btn btn-primary" type="button" onClick={() => void bootstrap()}>
+              重试
+            </button>
+            {onBackHome ? (
+              <button className="btn btn-ghost" type="button" onClick={onBackHome}>
+                返回首页
+              </button>
+            ) : null}
+          </div>
+        </div>
+      </div>
+    );
   }
 
   const activeMeta = MODULES.find((m) => m.id === active)!;
@@ -437,7 +464,7 @@ export default function DeskApp({ onBackHome }: DeskProps) {
             void handleLogout().then(() => onBackHome?.());
           }}
         >
-          退出
+          返回首页
         </button>
       </header>
 
@@ -646,7 +673,7 @@ export default function DeskApp({ onBackHome }: DeskProps) {
                   工具配置入口
                 </button>
                 <p className="side-note">
-                  账号 {user.email} 的密钥与镜头数据相互隔离。模块输出会自动承接：分析 → 方案 → 资产 → 提示词 →
+                  本机访客会话的密钥与镜头数据相互隔离。模块输出会自动承接：分析 → 方案 → 资产 → 提示词 →
                   生成。
                 </p>
                 <button
