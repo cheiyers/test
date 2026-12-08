@@ -1,52 +1,22 @@
-# 通力采购订单批量识别
+# Marketeam · AI Video Desk
 
-浏览器端 HTML 工具，用于批量解析 KONE Elevators 采购订单 PDF，把每一行 Pos 识别成可筛选、可导出的表格。
+Marketeam marketing landing page combined with the Production Desk AI video creation workflow.
 
-## 文档约定
-
-样张都是 `KONE Elevators Co. Ltd. Purchase order`：
-
-- **抬头**：PO / 采购单号、采购订单号（中文版式）、供应商、买方、送货地址、日期、账期、币种、总金额
-- **订单行（主结果）**：Pos / 项目行号、物料号（可空，空位保持为空）、到货日、数量、单价、金额、描述、Sales order ref、Project ref、发货说明
-- **行内规格**：如轿内净高、Wire Length，可用自定义关键字抽成独立列
-- **BOM 子件**：电气物料下的 `.1 0010 KM…` 零件层，以及子件下方 Remarks line（A/B/C/D）
-- **页脚条款**：每页重复，不作为订单行
-
-识别后按相同物料类别归组，由用户勾选要保留的类；订单行字段、规格字段、子件字段均可自定义。也可以勾选某些 BOM 子件描述，把该子件的物料、数量和备注钉到同一订单行右侧。显示方式可选：仅订单行 / 展开子件 / 子件独立成行，并支持保存为方案列表供以后选用。
-
-## 使用
-
-用本地静态服务打开（直接双击 `index.html` 时，示例 JSON / 样张 PDF 可能因浏览器安全策略无法加载，上传 PDF 仍可用）：
+## Run
 
 ```bash
-python3 -m http.server 8080
+npm install
+npm run dev
 ```
 
-浏览器打开 http://localhost:8080
+- Landing: `http://127.0.0.1:5173/`
+- API: `http://127.0.0.1:8787`
 
-- 页面先展示样张的预识别结果
-- 按类别勾选（如 LED STRIP、主开关、井道电缆）；可全选 / 全不选
-- 自定义订单行字段、规格关键字列、子件字段（含备注 A/B/C/D）
-- 勾选某些子件描述后，对应物料、数量和备注会出现在同一订单行右侧（没有该子件的行为空）
-- 每一列可单独处理：查找替换、正则提取、按分隔符取段、日期/数值格式、值映射等；表格与导出使用处理后的值
-- 显示方式：仅订单行、订单行下展开子件、子件展开为独立行；可另存为方案列表，点选切换、添加或更新（含字段、规格列、子件描述列、列处理和类别）
-- 「选择类别与字段」「识别结果」区域高度固定，类别或订单过多时在框内滚动
-- 订单结果映射：上传 Excel/CSV 模板读取表头和文件名，或手输列名，把识别字段映射到指定列后再导出；每列可写公式（IF / AND / CONCAT / FIELD / BOM 等，可嵌套）。FIELD("物料") 引用识别列；BOM("子件描述","物料") 取该订单行下指定子件的物料/数量/备注等；BOMCOUNT("子件A","子件B") 为列出的子件中存在几种；MATCOUNT("KM1","KM2") 为指定物料号存在几个；MATQTY / BOMMAT(...,"数量") 把同料号多行数量加总。KEYHAS / KEYCOUNT / KEYQTY / BOMKEY 按子件物料号或描述包含的关键字计算或显示。BOMKEY("字","物料",1) 把命中行拆成物料/数量/描述/备注，并可指定第几条；TEXTSPLIT 按分隔符取段。映射方案可保存。同一地址刷新会保留；换环境先导出 JSON，再「导入并合并方案」（同名不覆盖）
-- 导出 Excel（未启用映射时：订单行 + BOM 子表；启用映射时按映射列和文件名）、CSV、JSON
+Click **开始创作 / 进入工作台** to open the AI video desk (no login required; a guest session is created automatically).
 
-## 命令行提取
+## Build
 
 ```bash
-python3 -m pip install pymupdf
-python3 tools/extract_po.py samples/*.pdf -o data/demo.json
+npm run build
+npm start
 ```
-
-## 样张核对（当前识别结果）
-
-| PO | 页数 | 订单行 | 识别金额合计 | 抬头 TOTAL |
-| --- | --- | --- | --- | --- |
-| 4801006558 | 3 | 4 | 401.08 | 401.08 |
-| 4801007230 | 3 | 4 | 401.08 | 401.08 |
-| 4801169630 | 117 | 254 | 51928.13 | 51,928.13 |
-| 4801154682 | 1 | 2 | 43.00 | 43.00 |
-| 4801355407 | 2 | 2 | 134.90 | 134.90 |

@@ -1,4 +1,6 @@
-__pycache__/
-node_modules/
-package-lock.json
-package.json
+node_modules
+dist
+.data
+.DS_Store
+*.local
+.vite
