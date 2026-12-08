@@ -91,10 +91,10 @@ app.use(
 app.use(cookieParser());
 app.use(express.json({ limit: "8mb" }));
 
-const authLimiter = rateLimitMiddleware({ name: "auth", limit: 20, windowMs: 15 * 60 * 1000 });
-/** Stricter than generic auth — guest mint writes users/sessions/files. */
-const guestLimiter = rateLimitMiddleware({ name: "guest", limit: 8, windowMs: 15 * 60 * 1000 });
-const moduleLimiter = rateLimitMiddleware({ name: "module", limit: 60, windowMs: 15 * 60 * 1000 });
+const authLimiter = rateLimitMiddleware({ name: "auth", limit: 60, windowMs: 15 * 60 * 1000 });
+/** Light limit only — shared egress IPs must not lock every visitor out of the desk. */
+const enterLimiter = rateLimitMiddleware({ name: "enter", limit: 120, windowMs: 15 * 60 * 1000 });
+const moduleLimiter = rateLimitMiddleware({ name: "module", limit: 120, windowMs: 15 * 60 * 1000 });
 
 function toBananaConfig(runtime) {
   return {
@@ -141,32 +141,50 @@ app.get("/api/me", async (req, res) => {
   }
 });
 
+function sendEnterError(res, error, fallback) {
+  const message = error?.message || fallback;
+  const status = /名额已满|过于频繁/.test(message) ? 429 : 500;
+  if (status === 429) res.setHeader("Retry-After", "60");
+  res.status(status).json({
+    error: message,
+    code: status === 429 ? "ENTER_LIMIT" : "ENTER_ERROR",
+  });
+}
+
+/** Unified desk enter: Cursor identity when present, otherwise guest. */
+app.post("/api/auth/enter", enterLimiter, async (req, res) => {
+  try {
+    const cursor = await loginWithCursorIdentity(req, res);
+    if (cursor?.user) {
+      return res.json({ ok: true, user: cursor.user, token: cursor.token, via: "cursor" });
+    }
+    const guest = ensureGuestSession(req, res);
+    return res.json({ ok: true, user: guest.user, token: guest.token, via: "guest", guest: true });
+  } catch (error) {
+    return sendEnterError(res, error, "进入工作台失败");
+  }
+});
+
 /** Mint or resume an anonymous guest session (login/register UI removed). */
-app.post("/api/auth/guest", guestLimiter, (req, res) => {
+app.post("/api/auth/guest", enterLimiter, (req, res) => {
   try {
     const result = ensureGuestSession(req, res);
     res.json({ ok: true, user: result.user, token: result.token });
   } catch (error) {
-    const message = error?.message || "访客会话创建失败";
-    const status = /名额已满|过于频繁/.test(message) ? 429 : 500;
-    if (status === 429) res.setHeader("Retry-After", "60");
-    res.status(status).json({ error: message, code: status === 429 ? "GUEST_LIMIT" : "GUEST_ERROR" });
+    sendEnterError(res, error, "访客会话创建失败");
   }
 });
 
-app.post("/api/auth/cursor", guestLimiter, async (req, res) => {
+app.post("/api/auth/cursor", enterLimiter, async (req, res) => {
   try {
     const result = await loginWithCursorIdentity(req, res);
     if (!result?.user) {
       const guest = ensureGuestSession(req, res);
-      return res.json({ ok: true, user: guest.user, token: guest.token, guest: true });
+      return res.json({ ok: true, user: guest.user, token: guest.token, guest: true, via: "guest" });
     }
-    res.json({ ok: true, user: result.user, token: result.token });
+    res.json({ ok: true, user: result.user, token: result.token, via: "cursor" });
   } catch (error) {
-    const message = error?.message || "Cursor 身份进入失败";
-    const status = /名额已满|过于频繁/.test(message) ? 429 : 500;
-    if (status === 429) res.setHeader("Retry-After", "60");
-    res.status(status).json({ error: message });
+    sendEnterError(res, error, "Cursor 身份进入失败");
   }
 });
 
@@ -472,7 +490,7 @@ app.use("/api", (req, res) => {
 const host = process.env.HOST || (isProd ? "0.0.0.0" : "127.0.0.1");
 app.listen(port, host, () => {
   console.log(`[desk] API listening on http://${host}:${port}`);
-  console.log(`[desk] auth routes: /api/auth/guest /api/auth/cursor (login/register disabled)`);
+  console.log(`[desk] auth routes: /api/auth/enter /api/auth/guest /api/auth/cursor`);
   if (!fs.existsSync(path.join(root, ".data"))) {
     fs.mkdirSync(path.join(root, ".data"), { recursive: true });
   }

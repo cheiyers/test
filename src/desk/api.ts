@@ -112,8 +112,10 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
         : `请求失败 (${response.status})${contentType.includes("json") ? "" : "：服务未返回 JSON"}`;
     const err = new Error((json as { error?: string }).error || fallback) as Error & {
       code?: string;
+      status?: number;
     };
     err.code = (json as { code?: string }).code;
+    err.status = response.status;
     throw err;
   }
   const payload = json as T & { token?: string };
@@ -123,8 +125,30 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return payload as T;
 }
 
-export function fetchMe() {
-  return request<{ user: User | null }>("/api/me");
+export async function fetchMe() {
+  try {
+    return await request<{ user: User | null }>("/api/me");
+  } catch (err) {
+    const status = (err as { status?: number })?.status;
+    const code = (err as { code?: string })?.code;
+    const message = err instanceof Error ? err.message : "";
+    // Unauthenticated / apps-gate noise should not hard-fail desk bootstrap.
+    if (
+      status === 401 ||
+      code === "UNAUTHORIZED" ||
+      /sign_in_required|请先登录|请先进入/.test(message)
+    ) {
+      return { user: null };
+    }
+    throw err;
+  }
+}
+
+export function enterDesk() {
+  return request<{ ok: boolean; user: User; token?: string; via?: string; guest?: boolean }>(
+    "/api/auth/enter",
+    { method: "POST", body: "{}" },
+  );
 }
 
 export function enterAsGuest() {
