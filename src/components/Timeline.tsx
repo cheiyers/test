@@ -33,6 +33,8 @@ export type TimelineShot = {
   script: string
   videoNote: string
   voiceNote: string
+  videoStale?: boolean
+  voiceStale?: boolean
 }
 
 const tracks: Array<{ id: TrackId; label: string }> = [
@@ -101,8 +103,8 @@ export function missingPieces(shots: TimelineShot[], order: string[]) {
     const shot = shots.find((item) => item.id === id)
     if (!shot) continue
     const gaps: string[] = []
-    if (!shot.videoNote) gaps.push('视频')
-    if (!shot.voiceNote) gaps.push('配音')
+    if (!shot.videoNote || shot.videoStale) gaps.push(shot.videoStale ? '视频已过期' : '视频')
+    if (!shot.voiceNote || shot.voiceStale) gaps.push(shot.voiceStale ? '配音已过期' : '配音')
     if (!shot.script.trim()) gaps.push('字幕')
     if (gaps.length > 0) lines.push(`${shot.name}缺${gaps.join('、')}`)
   }

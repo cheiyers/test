@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Clapperboard, Code2, Image, MessageSquare, Plus, Scan } from 'lucide-react'
+import { claimTask, resumeRunning, taskKey, type Step, type Task } from '../studio.ts'
 import {
   describeExport,
   emptyTimeline,
@@ -28,6 +29,12 @@ type Shot = {
   camera: string
   videoNote: string
   voiceNote: string
+  scriptConfirmed: boolean
+  storyboardConfirmed: boolean
+  frameConfirmed: boolean
+  frameStale: boolean
+  videoStale: boolean
+  voiceStale: boolean
   recorded: ModuleId[]
 }
 
@@ -44,6 +51,8 @@ type SavedDesk = {
   shotId: string
   timeline: TimelineState
   outputs: OutputItem[]
+  tasks: Task[]
+  notice: string
 }
 
 function initialDesk(): SavedDesk {
@@ -51,14 +60,61 @@ function initialDesk(): SavedDesk {
     const raw = localStorage.getItem('drift-desk')
     if (raw) {
       const data = JSON.parse(raw) as SavedDesk
-      if (Array.isArray(data.shots) && data.shots.length > 0 && data.timeline?.clips) return data
+      if (Array.isArray(data.shots) && data.shots.length > 0 && data.timeline?.clips) {
+        const { tasks, resumed } = resumeRunning(data.tasks ?? [])
+        let timeline = data.timeline
+        const shots = data.shots.map((shot) =>
+          resumed.filter((task) => task.shotId === shot.id).reduce(applyTask, hydrateShot(shot)),
+        )
+        for (const task of resumed) {
+          if (task.step === 'video' && timeline.clips[task.shotId]) {
+            timeline = {
+              ...timeline,
+              clips: { ...timeline.clips, [task.shotId]: recordGeneration(timeline.clips[task.shotId]) },
+            }
+          }
+        }
+        const notice = resumed.length
+          ? `已用任务号 ${resumed.map((task) => task.externalId).join('、')} 继续查询，没有新建提交。`
+          : ''
+        return { shots, shotId: data.shotId, timeline, outputs: data.outputs ?? [], tasks, notice }
+      }
     }
   } catch {
     // 忽略损坏的本地记录，从第一个镜头重新开始。
   }
   const shot = emptyShot(1)
-  return { shots: [shot], shotId: shot.id, timeline: emptyTimeline(shot.id), outputs: [] }
+  return { shots: [shot], shotId: shot.id, timeline: emptyTimeline(shot.id), outputs: [], tasks: [], notice: '' }
 }
+
+function hydrateShot(shot: Shot): Shot {
+  return {
+    ...shot,
+    scriptConfirmed: shot.scriptConfirmed ?? false,
+    storyboardConfirmed: shot.storyboardConfirmed ?? false,
+    frameConfirmed: shot.frameConfirmed ?? false,
+    frameStale: shot.frameStale ?? false,
+    videoStale: shot.videoStale ?? false,
+    voiceStale: shot.voiceStale ?? false,
+    recorded: shot.recorded ?? [],
+  }
+}
+
+function applyTask(shot: Shot, task: Task): Shot {
+  if (task.step === 'script') return { ...shot, script: task.result }
+  if (task.step === 'storyboard') return { ...shot, storyboard: task.result }
+  if (task.step === 'frame') return { ...shot, frameNote: task.result, frameStale: false }
+  if (task.step === 'video') return { ...shot, videoNote: task.result, videoStale: false }
+  if (task.step === 'voice') return { ...shot, voiceNote: task.result, voiceStale: false }
+  return shot
+}
+
+const staleFlags = {
+  frameConfirmed: false,
+  frameStale: true,
+  videoStale: true,
+  voiceStale: true,
+} as const
 
 const modules: Array<{
   id: ModuleId
@@ -123,6 +179,14 @@ const capabilityLabel: Record<Capability, string> = {
   speech: '配音',
 }
 
+const stepLabel: Record<Step, string> = {
+  script: '文案',
+  storyboard: '分镜',
+  frame: '关键帧',
+  video: '镜头视频',
+  voice: '配音',
+}
+
 const moduleIcon = {
   analyze: Scan,
   plan: MessageSquare,
@@ -146,6 +210,12 @@ function emptyShot(index: number): Shot {
     camera: '',
     videoNote: '',
     voiceNote: '',
+    scriptConfirmed: false,
+    storyboardConfirmed: false,
+    frameConfirmed: false,
+    frameStale: false,
+    videoStale: false,
+    voiceStale: false,
     recorded: [],
   }
 }
@@ -177,16 +247,24 @@ export function ProductionDesk() {
     speech: '',
   })
   const [outputs, setOutputs] = useState<OutputItem[]>(desk.outputs)
+  const [tasks, setTasks] = useState<Task[]>(desk.tasks)
   const [previewOpen, setPreviewOpen] = useState(false)
-  const [notice, setNotice] = useState('')
+  const [notice, setNotice] = useState(desk.notice)
+  const pendingKeys = useRef(new Set<string>())
 
   useEffect(() => {
-    localStorage.setItem('drift-desk', JSON.stringify({ shots, shotId, timeline, outputs }))
-  }, [shots, shotId, timeline, outputs])
+    const stored = { shots, shotId, timeline, outputs, tasks }
+    localStorage.setItem('drift-desk', JSON.stringify(stored))
+  }, [shots, shotId, timeline, outputs, tasks])
 
   const shot = shots.find((item) => item.id === shotId) ?? shots[0]
   const current = modules.find((item) => item.id === moduleId) ?? modules[1]
   const recordedCount = shot.recorded.length
+  const targetSeconds = Number(shots[0]?.duration) || 0
+  const usedSeconds = timeline.picture.reduce((sum, id) => {
+    const clip = timeline.clips[id]
+    return sum + (clip ? Math.max(0, clip.outPoint - clip.inPoint) : 0)
+  }, 0)
 
   const preview = useMemo(() => {
     const lines = [
@@ -199,14 +277,68 @@ export function ProductionDesk() {
     return lines.length > 0 ? lines.join('\n') : '还没有已确认的记录。'
   }, [shot])
 
+  const retireCut = () => {
+    setOutputs((items) =>
+      items.map((item) =>
+        item.kind === '成片'
+          ? { ...item, text: '这条成片已过期，不能再当作当前成片下载。', files: undefined }
+          : item,
+      ),
+    )
+  }
+
   const updateShot = (patch: Partial<Shot>, mark?: ModuleId) => {
+    const upstream = ['brief', 'duration', 'ratio', 'style', 'prompt', 'camera'] as const
     setShots((currentShots) =>
       currentShots.map((item) => {
         if (item.id !== shot.id) return item
+        const changed = upstream.some((key) => key in patch && patch[key] !== item[key])
+        const scriptChanged = 'script' in patch && patch.script !== item.script
         const recorded = mark && !item.recorded.includes(mark) ? [...item.recorded, mark] : item.recorded
-        return { ...item, ...patch, recorded }
+        const expired =
+          (changed || scriptChanged) && (item.frameNote || item.videoNote || item.voiceNote || item.scriptConfirmed)
+            ? { ...staleFlags, scriptConfirmed: false, storyboardConfirmed: false }
+            : null
+        if (expired) retireCut()
+        return { ...item, ...patch, ...expired, recorded }
       }),
     )
+  }
+
+  const finishTask = (shotIdNow: string, task: Task) => {
+    setTasks((current) => current.map((item) => (item.id === task.id ? { ...item, status: '成功' } : item)))
+    setShots((current) => current.map((item) => (item.id === shotIdNow ? applyTask(item, task) : item)))
+    if (task.step === 'video') {
+      setTimeline((current) => {
+        const clip = current.clips[shotIdNow]
+        if (!clip) return current
+        return { ...current, clips: { ...current.clips, [shotIdNow]: recordGeneration(clip) } }
+      })
+    }
+    addOutput(stepLabel[task.step], `${task.result}\n任务号 ${task.externalId}`)
+    setNotice(`任务号 ${task.externalId} 已成功。`)
+  }
+
+  const submit = (step: Step, capability: Capability | null, input: string) => {
+    if (capability && !keys[capability]) {
+      setNotice(`${capabilityLabel[capability]}还没有密钥。先到工具设置填写。`)
+      return false
+    }
+    const key = taskKey(shot.id, step, input)
+    if (pendingKeys.current.has(key)) {
+      setNotice('同一输入已经提交过，不会再次提交。')
+      return false
+    }
+    const claimed = claimTask(tasks, { shotId: shot.id, step, key, result: input })
+    if (!claimed.created) {
+      setNotice(`同一输入已经提交过，任务号 ${claimed.task.externalId}，不会再次提交。`)
+      return false
+    }
+    pendingKeys.current.add(key)
+    setTasks(claimed.tasks)
+    setNotice(`已记下任务号 ${claimed.task.externalId}，正在查询。`)
+    window.setTimeout(() => finishTask(shot.id, claimed.task), 700)
+    return true
   }
 
   const addOutput = (kind: string, text: string) => {
@@ -215,11 +347,6 @@ export function ProductionDesk() {
 
   const runModule = () => {
     const text = draft.trim()
-    if (current.needs && !keys[current.needs]) {
-      setNotice(`${capabilityLabel[current.needs]}还没有密钥。先到工具设置填写。`)
-      return
-    }
-    setNotice('')
     if (moduleId === 'analyze') {
       updateShot(
         {
@@ -228,43 +355,62 @@ export function ProductionDesk() {
         },
         'analyze',
       )
-      addOutput('选题', text || shot.brief || '一条安静的雨夜街道短片')
-    }
-    if (moduleId === 'plan') {
-      const script = text || '雨还在下。你不用一次想完所有镜头，先把这一条走完。'
-      updateShot(
-        {
-          script,
-          storyboard: '镜头 1：街道远景，雨丝和霓虹。旁白进入。',
-        },
-        'plan',
-      )
-      addOutput('文案', script)
-    }
-    if (moduleId === 'assets') {
-      const frame = text || '雨夜街道的关键帧，暖色灯光，人物站在画面左侧。'
-      updateShot({ frameNote: frame }, 'assets')
-      addOutput('关键帧', frame)
+      setNotice('选题已保存。改过选题、风格或画幅后，下游会标为过期。')
+      setDraft('')
+      return
     }
     if (moduleId === 'prompt') {
       const prompt = text || shot.prompt || '慢推，雨丝落在霓虹上，人物保持静止。'
       updateShot({ prompt, camera: shot.camera || '慢推' }, 'prompt')
-      addOutput('提示词', prompt)
+      setNotice('提示词已保存。估算按次计费，密钥未配置时不提交视频。')
+      setDraft('')
+      return
     }
-    if (moduleId === 'generate') {
-      if (!keys.speech) {
-        setNotice('配音还没有密钥。视频可以先记一笔，成片仍要等配音。')
+    if (moduleId === 'plan') {
+      const script = text || shot.script || '雨还在下。你不用一次想完所有镜头，先把这一条走完。'
+      if (!submit('script', 'script', script)) return
+      updateShot({ scriptConfirmed: false, storyboardConfirmed: false, ...staleFlags }, 'plan')
+      if (shot.videoNote || shot.voiceNote) retireCut()
+      setDraft('')
+      return
+    }
+    if (moduleId === 'assets') {
+      if (!shot.storyboardConfirmed) {
+        setNotice('分镜还没确认，不能生成关键帧。')
+        return
       }
-      const video = text || '当前镜头视频已排队。连点不会再次提交。'
-      updateShot({ videoNote: video, voiceNote: keys.speech ? '配音已按旁白生成。' : shot.voiceNote }, 'generate')
-      setTimeline((current) => {
-        const clip = current.clips[shot.id]
-        if (!clip) return current
-        return { ...current, clips: { ...current.clips, [shot.id]: recordGeneration(clip) } }
-      })
-      addOutput('镜头视频', video)
+      const frame = text || shot.frameNote || '雨夜街道的关键帧，暖色灯光，人物站在画面左侧。'
+      if (!submit('frame', 'image', frame)) return
+      updateShot({ ...staleFlags }, 'assets')
+      setDraft('')
+      return
     }
+    if (!shot.frameConfirmed || shot.frameStale) {
+      setNotice('关键帧未确认，不能提交这个镜头的视频。')
+      return
+    }
+    const video = text || shot.prompt || '当前镜头视频。同一输入不会再次提交。'
+    if (!submit('video', 'video', video)) return
+    updateShot({ videoStale: true }, 'generate')
     setDraft('')
+  }
+
+  const runStoryboard = () => {
+    if (!shot.scriptConfirmed) {
+      setNotice('文案还没确认，不能生成分镜。')
+      return
+    }
+    const board = shot.storyboard || '镜头 1：街道远景，雨丝和霓虹。旁白进入。时长 8 秒。'
+    if (!submit('storyboard', 'script', board)) return
+    updateShot({ storyboardConfirmed: false, ...staleFlags }, 'plan')
+  }
+
+  const runVoice = () => {
+    if (!shot.scriptConfirmed) {
+      setNotice('文案还没确认，不能生成配音。')
+      return
+    }
+    submit('voice', 'speech', shot.script)
   }
 
   const saveKey = (capability: Capability) => {
@@ -432,6 +578,11 @@ export function ProductionDesk() {
               >
                 {current.suggestion}
               </button>
+              {usedSeconds > targetSeconds ? (
+                <p className="mt-3 text-sm text-[#F6E4CF]">
+                  镜头时长之和 {usedSeconds.toFixed(1)} 秒，超出目标 {targetSeconds} 秒，仍可继续。
+                </p>
+              ) : null}
               {notice ? <p className="mt-3 text-sm text-[#F6E4CF]">{notice}</p> : null}
               <div className="mt-4 flex flex-wrap gap-3">
                 <button
@@ -449,6 +600,70 @@ export function ProductionDesk() {
                           ? '保存提示词'
                           : '生成镜头'}
                 </button>
+                {moduleId === 'plan' ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!shot.script) {
+                          setNotice('还没有文案，不能确认。')
+                          return
+                        }
+                        updateShot({ scriptConfirmed: true })
+                        setNotice('文案已确认。现在可以生成分镜。')
+                      }}
+                      className="rounded-full bg-[#D9C4AA] px-5 py-2.5 text-sm font-medium text-[#321C04]"
+                    >
+                      确认文案
+                    </button>
+                    <button
+                      type="button"
+                      onClick={runStoryboard}
+                      className="rounded-full bg-[#D9C4AA] px-5 py-2.5 text-sm font-medium text-[#321C04]"
+                    >
+                      生成分镜
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!shot.storyboard) {
+                          setNotice('还没有分镜，不能确认。')
+                          return
+                        }
+                        updateShot({ storyboardConfirmed: true })
+                        setNotice('分镜已确认。现在可以生成关键帧。')
+                      }}
+                      className="rounded-full bg-[#D9C4AA] px-5 py-2.5 text-sm font-medium text-[#321C04]"
+                    >
+                      确认分镜
+                    </button>
+                  </>
+                ) : null}
+                {moduleId === 'assets' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!shot.frameNote || shot.frameStale) {
+                        setNotice('还没有可确认的关键帧。')
+                        return
+                      }
+                      updateShot({ frameConfirmed: true, frameStale: false })
+                      setNotice('关键帧已确认。现在可以生成镜头视频。')
+                    }}
+                    className="rounded-full bg-[#D9C4AA] px-5 py-2.5 text-sm font-medium text-[#321C04]"
+                  >
+                    确认关键帧
+                  </button>
+                ) : null}
+                {moduleId === 'generate' ? (
+                  <button
+                    type="button"
+                    onClick={runVoice}
+                    className="rounded-full bg-[#D9C4AA] px-5 py-2.5 text-sm font-medium text-[#321C04]"
+                  >
+                    生成配音
+                  </button>
+                ) : null}
                 {moduleId === 'generate' ? (
                   <button
                     type="button"
@@ -541,16 +756,33 @@ function ModuleFields({
       </div>
     )
   }
-  if (moduleId === 'plan' && (shot.script || shot.storyboard)) {
+  if (moduleId === 'plan') {
     return (
-      <div className="mt-4 space-y-2 text-sm leading-relaxed text-[#FFF9F2]">
-        {shot.script ? <p>{shot.script}</p> : null}
+      <div className="mt-4 space-y-3 text-sm leading-relaxed">
+        <p className="text-xs text-[#D9C4AA]">
+          文案{shot.scriptConfirmed ? '已确认' : '未确认'} · 分镜{shot.storyboardConfirmed ? '已确认' : '未确认'}
+          {shot.videoStale || shot.voiceStale || shot.frameStale ? ' · 下游已过期' : ''}
+        </p>
+        <label className="block text-xs text-[#D9C4AA]">
+          口播稿
+          <textarea
+            value={shot.script}
+            onChange={(event) => onChange({ script: event.target.value })}
+            rows={3}
+            className="mt-1 w-full resize-none rounded-lg border border-[#D9C4AA]/20 bg-[#1F1003] px-3 py-2 text-sm text-[#FFF9F2] outline-none"
+          />
+        </label>
         {shot.storyboard ? <p className="text-[#D9C4AA]">{shot.storyboard}</p> : null}
       </div>
     )
   }
   if (moduleId === 'assets' && shot.frameNote) {
-    return <p className="mt-4 text-sm text-[#D9C4AA]">{shot.frameNote}</p>
+    return (
+      <p className="mt-4 text-sm text-[#D9C4AA]">
+        {shot.frameNote}
+        {shot.frameConfirmed && !shot.frameStale ? ' · 已确认' : ' · 未确认'}
+      </p>
+    )
   }
   if (moduleId === 'prompt') {
     return (
@@ -565,8 +797,8 @@ function ModuleFields({
   if (moduleId === 'generate' && (shot.videoNote || shot.voiceNote)) {
     return (
       <div className="mt-4 space-y-2 text-sm text-[#D9C4AA]">
-        {shot.videoNote ? <p>{shot.videoNote}</p> : null}
-        {shot.voiceNote ? <p>{shot.voiceNote}</p> : null}
+        {shot.videoNote ? <p>{shot.videoStale ? '视频已过期。' : shot.videoNote}</p> : <p>还没有视频。</p>}
+        {shot.voiceNote ? <p>{shot.voiceStale ? '配音已过期。' : shot.voiceNote}</p> : <p>还没有配音。</p>}
       </div>
     )
   }
