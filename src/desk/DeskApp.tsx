@@ -2,8 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   SetupStatus,
   User,
-  enterAsGuest,
-  enterWithCursor,
+  enterDesk,
   fetchMe,
   fetchSetup,
   fetchShots,
@@ -175,38 +174,47 @@ export default function DeskApp({ onBackHome }: DeskProps) {
 
   const shot = shots[shotIndex] || shots[0];
 
+  async function loadDeskData() {
+    const [status, shotRes] = await Promise.all([fetchSetup(), fetchShots<Shot>()]);
+    setSetup(status);
+    if (shotRes.shots?.length) {
+      setShotList(shotRes.shots);
+      setShotIndex(0);
+    } else {
+      const initial = [createShot(1)];
+      setShotList(initial);
+      await saveShots(initial);
+    }
+    persistReady.current = true;
+  }
+
   async function bootstrap() {
     setBootstrapping(true);
     setError("");
     try {
       let me = await fetchMe();
       if (!me.user) {
-        // Private Cursor apps: prefer verified identity; fall back to guest.
-        try {
-          const cursor = await enterWithCursor();
-          me = { user: cursor.user };
-        } catch {
-          const guest = await enterAsGuest();
-          me = { user: guest.user };
-        }
+        const entered = await enterDesk();
+        me = { user: entered.user };
       }
-      setUser(me.user);
       if (!me.user) {
-        setBootstrapping(false);
+        setUser(null);
         setError("无法创建工作台会话，请刷新重试");
         return;
       }
-      const [status, shotRes] = await Promise.all([fetchSetup(), fetchShots<Shot>()]);
-      setSetup(status);
-      if (shotRes.shots?.length) {
-        setShotList(shotRes.shots);
-        setShotIndex(0);
-      } else {
-        const initial = [createShot(1)];
-        setShotList(initial);
-        await saveShots(initial);
+      setUser(me.user);
+      try {
+        await loadDeskData();
+      } catch (err) {
+        const code = (err as { code?: string })?.code;
+        if (code === "UNAUTHORIZED") {
+          const entered = await enterDesk();
+          setUser(entered.user);
+          await loadDeskData();
+        } else {
+          throw err;
+        }
       }
-      persistReady.current = true;
     } catch (err) {
       setUser(null);
       setError(err instanceof Error ? err.message : "工作台加载失败");
