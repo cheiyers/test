@@ -199,25 +199,39 @@ export default function DeskApp({ onBackHome }: DeskProps) {
       }
       if (!me.user) {
         setUser(null);
-        setError("无法创建工作台会话，请刷新重试");
+        setError("无法创建工作台会话。若应用为 Private，请先用 Cursor 登录后再打开链接。");
         return;
       }
       setUser(me.user);
+
       try {
         await loadDeskData();
       } catch (err) {
         const code = (err as { code?: string })?.code;
         if (code === "UNAUTHORIZED") {
-          const entered = await enterDesk();
-          setUser(entered.user);
-          await loadDeskData();
-        } else {
-          throw err;
+          try {
+            const entered = await enterDesk();
+            setUser(entered.user);
+            await loadDeskData();
+            return;
+          } catch {
+            // fall through to soft-fail desk
+          }
         }
+        // Soft-fail: still open the desk so users are not stuck on「不可用」.
+        setError(err instanceof Error ? err.message : "工作台数据加载失败，可先绑定 API");
+        setShowSetup(true);
+        if (!shots.length) setShotList([createShot(1)]);
+        persistReady.current = true;
       }
     } catch (err) {
       setUser(null);
-      setError(err instanceof Error ? err.message : "工作台加载失败");
+      const message = err instanceof Error ? err.message : "工作台加载失败";
+      setError(
+        /sign_in|登录|UNAUTHORIZED|401/i.test(message)
+          ? "需要先登录 Cursor（Private 应用），然后再进入工作台。"
+          : message,
+      );
     } finally {
       setBootstrapping(false);
     }
