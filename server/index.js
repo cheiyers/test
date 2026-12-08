@@ -160,7 +160,9 @@ app.post("/api/auth/register", authLimiter, (req, res) => {
     setSessionCookie(res, token);
     res.json({ ok: true, user });
   } catch (error) {
-    res.status(400).json({ error: error.message || "注册失败" });
+    const message = error?.message || "注册失败";
+    const status = /已注册|有效邮箱|密码/.test(message) ? 400 : 500;
+    res.status(status).json({ error: message });
   }
 });
 

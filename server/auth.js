@@ -123,13 +123,7 @@ export async function requireAuth(req, res, next) {
       clearSessionCookie(res);
     }
 
-    // Soft-attach Cursor identity for protected routes unless the user explicitly logged out.
-    const cursorUser = await userFromCursorIdentity(req, res, { setCookie: true, ignoreOptOut: false });
-    if (cursorUser) {
-      req.user = cursorUser;
-      return next();
-    }
-
+    // Do not auto-mint Cursor sessions here — that blocked email register UX and rewrote sessions.json.
     return res.status(401).json({ error: "请先登录", code: "UNAUTHORIZED" });
   } catch (error) {
     return res.status(500).json({ error: error.message || "认证失败", code: "AUTH_ERROR" });
@@ -138,11 +132,11 @@ export async function requireAuth(req, res, next) {
 
 function assertPasswordPolicy(password) {
   const cleanPassword = String(password || "");
-  if (cleanPassword.length < 10) {
-    throw new Error("密码至少 10 位");
+  if (cleanPassword.length < 8) {
+    throw new Error("密码至少 8 位");
   }
   if (!/[A-Za-z]/.test(cleanPassword) || !/[0-9]/.test(cleanPassword)) {
-    throw new Error("密码需同时包含字母和数字（例如 Pass123456）");
+    throw new Error("密码需同时包含字母和数字（例如 Pass1234）");
   }
   return cleanPassword;
 }

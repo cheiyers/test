@@ -5,11 +5,27 @@ import { fileURLToPath } from "url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+function canWriteDir(dir) {
+  try {
+    ensureDir(dir);
+    const probe = path.join(dir, ".write-probe");
+    fs.writeFileSync(probe, "ok", "utf8");
+    fs.unlinkSync(probe);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function resolveDataDir() {
   if (process.env.DATA_DIR) return path.resolve(process.env.DATA_DIR);
-  // Published Cursor hosts may not allow writes under the app root; keep runtime data in /tmp.
-  if (process.env.CURSOR_APP_ID) return path.join("/tmp", "marketeam-studio-data");
-  return path.resolve(__dirname, "..", ".data");
+  const tmpDir = path.join("/tmp", "marketeam-studio-data");
+  // Published hosts often cannot write under the app package root.
+  if (process.env.CURSOR_APP_ID || process.env.NODE_ENV === "production") {
+    return tmpDir;
+  }
+  const localDir = path.resolve(__dirname, "..", ".data");
+  return canWriteDir(localDir) ? localDir : tmpDir;
 }
 
 const dataDir = resolveDataDir();
@@ -17,7 +33,9 @@ const usersPath = path.join(dataDir, "users.json");
 const sessionsPath = path.join(dataDir, "sessions.json");
 const secretPath = path.join(dataDir, "session.secret");
 
-ensureDir(dataDir);
+if (!canWriteDir(dataDir)) {
+  console.error(`[desk] data dir not writable: ${dataDir}`);
+}
 
 const PROVIDER_DEFAULTS = {
   banana: {

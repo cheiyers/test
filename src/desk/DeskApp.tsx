@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   SetupStatus,
   User,
-  enterWithCursor,
   fetchMe,
   fetchSetup,
   fetchShots,
@@ -178,15 +177,8 @@ export default function DeskApp({ onBackHome }: DeskProps) {
   async function bootstrap() {
     setBootstrapping(true);
     try {
-      let me = await fetchMe();
-      if (!me.user) {
-        try {
-          const synced = await enterWithCursor();
-          me = { user: synced.user };
-        } catch {
-          // Fall through to email/password AuthScreen when Cursor identity is unavailable.
-        }
-      }
+      // Do not auto-enter via Cursor here — that skipped the email register screen.
+      const me = await fetchMe();
       setUser(me.user);
       if (!me.user) {
         setBootstrapping(false);
