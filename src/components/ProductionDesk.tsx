@@ -251,6 +251,7 @@ export function ProductionDesk() {
   const [previewOpen, setPreviewOpen] = useState(false)
   const [notice, setNotice] = useState(desk.notice)
   const pendingKeys = useRef(new Set<string>())
+  const inflightSteps = useRef(new Set<string>())
 
   useEffect(() => {
     const stored = { shots, shotId, timeline, outputs, tasks }
@@ -306,6 +307,7 @@ export function ProductionDesk() {
   }
 
   const finishTask = (shotIdNow: string, task: Task) => {
+    inflightSteps.current.delete(`${shotIdNow}:${task.step}`)
     setTasks((current) => current.map((item) => (item.id === task.id ? { ...item, status: '成功' } : item)))
     setShots((current) => current.map((item) => (item.id === shotIdNow ? applyTask(item, task) : item)))
     if (task.step === 'video') {
@@ -325,8 +327,12 @@ export function ProductionDesk() {
       return false
     }
     const key = taskKey(shot.id, step, input)
-    if (pendingKeys.current.has(key)) {
-      setNotice('同一输入已经提交过，不会再次提交。')
+    const stepLock = `${shot.id}:${step}`
+    const inflight =
+      inflightSteps.current.has(stepLock) ||
+      tasks.some((task) => task.shotId === shot.id && task.step === step && (task.status === '排队' || task.status === '运行'))
+    if (inflight || pendingKeys.current.has(key)) {
+      setNotice('这一步正在查询，不会再次提交。')
       return false
     }
     const claimed = claimTask(tasks, { shotId: shot.id, step, key, result: input })
@@ -335,6 +341,7 @@ export function ProductionDesk() {
       return false
     }
     pendingKeys.current.add(key)
+    inflightSteps.current.add(stepLock)
     setTasks(claimed.tasks)
     setNotice(`已记下任务号 ${claimed.task.externalId}，正在查询。`)
     window.setTimeout(() => finishTask(shot.id, claimed.task), 700)
@@ -400,7 +407,7 @@ export function ProductionDesk() {
       setNotice('文案还没确认，不能生成分镜。')
       return
     }
-    const board = shot.storyboard || '镜头 1：街道远景，雨丝和霓虹。旁白进入。时长 8 秒。'
+    const board = draft.trim() || shot.storyboard || '镜头 1：街道远景，雨丝和霓虹。旁白进入。时长 8 秒。'
     if (!submit('storyboard', 'script', board)) return
     updateShot({ storyboardConfirmed: false, ...staleFlags }, 'plan')
   }
