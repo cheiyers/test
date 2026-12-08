@@ -349,6 +349,152 @@ a {
   min-width: 0;
 }
 
+/* Graph modules + particles */
+.graph-stage {
+  position: relative;
+  width: min(720px, 100%);
+  height: min(640px, 78vh);
+  border-radius: 28px;
+  overflow: hidden;
+  border: 1px solid rgba(160, 190, 255, 0.18);
+  background:
+    radial-gradient(ellipse at 70% 20%, rgba(80, 120, 255, 0.16), transparent 50%),
+    linear-gradient(160deg, rgba(12, 14, 24, 0.92), rgba(6, 8, 14, 0.96));
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.35);
+}
+
+.graph-particles {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+.graph-veil {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(4, 6, 12, 0.1), rgba(4, 6, 12, 0.55));
+  pointer-events: none;
+}
+
+.graph-copy {
+  position: relative;
+  z-index: 2;
+  padding: 1.35rem 1.4rem 0.6rem;
+}
+
+.graph-kicker {
+  color: rgba(180, 200, 255, 0.75);
+  letter-spacing: 0.16em;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.graph-copy h2 {
+  margin: 0.35rem 0 0.25rem;
+  font-family: var(--font-display);
+  font-size: clamp(1.2rem, 2.4vw, 1.65rem);
+  font-weight: 650;
+  color: #f4f7ff;
+}
+
+.graph-copy p {
+  margin: 0;
+  color: rgba(210, 220, 240, 0.72);
+  font-size: 0.9rem;
+}
+
+.graph-scroller {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  gap: 0.85rem;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  padding: 1rem 1.25rem 1.4rem;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(160, 190, 255, 0.35) transparent;
+}
+
+.graph-scroller::-webkit-scrollbar {
+  height: 6px;
+}
+
+.graph-scroller::-webkit-scrollbar-thumb {
+  background: rgba(160, 190, 255, 0.35);
+  border-radius: 999px;
+}
+
+.graph-card {
+  flex: 0 0 min(220px, 72vw);
+  scroll-snap-align: start;
+  border-radius: 18px;
+  border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent);
+  background:
+    linear-gradient(160deg, color-mix(in srgb, var(--tone) 18%, transparent), rgba(10, 12, 20, 0.72));
+  padding: 1rem 1rem 0.95rem;
+  min-height: 210px;
+  position: relative;
+  overflow: hidden;
+  animation: fade-up-soft 0.7s var(--ease-out) both;
+  transition: transform 220ms ease, border-color 220ms ease, box-shadow 220ms ease;
+}
+
+.graph-card:hover {
+  transform: translateY(-4px);
+  border-color: color-mix(in srgb, var(--tone) 70%, white 10%);
+  box-shadow: 0 16px 36px color-mix(in srgb, var(--tone) 22%, transparent);
+}
+
+.graph-card-index {
+  color: color-mix(in srgb, var(--tone) 80%, white 20%);
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+}
+
+.graph-card-en {
+  margin-top: 0.55rem;
+  font-size: 1.15rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #f7f9ff;
+}
+
+.graph-card-zh {
+  margin-top: 0.2rem;
+  color: rgba(230, 236, 250, 0.78);
+  font-size: 0.92rem;
+}
+
+.graph-card-grid {
+  position: absolute;
+  inset: auto 0.85rem 0.85rem 0.85rem;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.35rem;
+}
+
+.graph-card-grid span {
+  aspect-ratio: 1;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--tone) 35%, transparent);
+  animation: graph-grain 1.8s ease-in-out infinite alternate;
+}
+
+@keyframes graph-grain {
+  from { opacity: 0.35; transform: scale(0.92); }
+  to { opacity: 0.95; transform: scale(1); }
+}
+
+@media (max-width: 900px) {
+  .graph-stage {
+    width: 100%;
+    height: min(520px, 70vh);
+  }
+}
+
 /* Circles */
 .circles-stage {
   width: 720px;

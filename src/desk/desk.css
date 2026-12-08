@@ -571,6 +571,7 @@ button {
   margin-top: 0.35rem;
 }
 
+.workspace.workspace-input-only,
 .workspace.workspace-expanded {
   grid-template-columns: 1fr;
 }
@@ -611,7 +612,7 @@ button {
 .stage-overlay {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: 1300;
   display: grid;
   place-items: center;
   padding: 1rem;

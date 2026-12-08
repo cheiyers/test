@@ -290,14 +290,14 @@ export default function DeskApp({ onBackHome }: DeskProps) {
         const { output } = await runAnalyze(idea, mediaNote(shot));
         updateShot({ idea, analyze: output });
         markDone("analyze");
-        setToast("ANALYZE 完成，可在右侧直接编辑结果");
+        setToast("ANALYZE 完成，可在弹窗中直接编辑结果");
       } else if (active === "plan") {
         setBusy("PLAN 生成方案中…");
         const idea = draft.trim() || shot.idea;
         const { output } = await runPlan(idea, shot.analyze, mediaNote(shot));
         updateShot({ idea, plan: output });
         markDone("plan");
-        setToast("PLAN 完成，可在右侧直接编辑方案");
+        setToast("PLAN 完成，可在弹窗中直接编辑方案");
       } else if (active === "assets") {
         setBusy("ASSETS 出图中…");
         const prompt =
@@ -561,9 +561,9 @@ export default function DeskApp({ onBackHome }: DeskProps) {
                     {activeMeta.en} {activeMeta.zh}
                   </h2>
                   <p>
-                    {active === "analyze" && "可上传参考图/视频，运行后在右侧直接编辑分析结果。"}
-                    {active === "plan" && "输入需求并上传素材，运行后在右侧可视化编辑方案。"}
-                    {active === "assets" && "上传参考图后出图，画布可切换历史、下载、送去 GENERATE。"}
+                    {active === "analyze" && "可上传参考图/视频，运行后在弹窗中直接编辑分析结果。"}
+                    {active === "plan" && "输入需求并上传素材，运行后在弹窗中可视化编辑方案。"}
+                    {active === "assets" && "上传参考图后出图，弹窗中可切换历史、下载、送去 GENERATE。"}
                     {active === "prompt" && "生成提示词后可直接改字，再套用到下一步。"}
                     {active === "generate" && "用上传图或资产锚定生成，成片可在当前页预览下载。"}
                   </p>

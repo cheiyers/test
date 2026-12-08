@@ -1,4 +1,5 @@
 import { ChangeEvent, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 export type ModuleId = "analyze" | "plan" | "assets" | "prompt" | "generate";
 
@@ -15,7 +16,7 @@ export type ShotMedia = {
   taskId?: string;
 };
 
-type StageMode = "dock" | "focus" | "fullscreen";
+type StageMode = "closed" | "focus" | "fullscreen";
 
 type Props = {
   moduleId: ModuleId;
@@ -43,34 +44,37 @@ type Props = {
 export function ModuleWorkspace(props: Props) {
   const imageInput = useRef<HTMLInputElement>(null);
   const videoInput = useRef<HTMLInputElement>(null);
-  const stageRef = useRef<HTMLDivElement>(null);
-  const [mode, setMode] = useState<StageMode>("dock");
+  const [mode, setMode] = useState<StageMode>("closed");
+  const wasBusy = useRef(false);
 
   const hasResult =
     Boolean(props.shot.analyze && props.moduleId === "analyze") ||
     Boolean(props.shot.plan && props.moduleId === "plan") ||
     Boolean(props.shot.promptText && props.moduleId === "prompt") ||
     Boolean(props.shot.assetImage && props.moduleId === "assets") ||
-    Boolean(props.shot.videoUrl && props.moduleId === "generate") ||
-    props.busy;
+    Boolean(props.shot.videoUrl && props.moduleId === "generate");
 
   useEffect(() => {
-    if ((props.busy || hasResult) && mode === "dock") {
-      setMode("focus");
+    if (props.busy) {
+      setMode((prev) => (prev === "closed" ? "focus" : prev));
+      wasBusy.current = true;
+    } else if (wasBusy.current && hasResult) {
+      setMode((prev) => (prev === "closed" ? "focus" : prev));
+      wasBusy.current = false;
     }
-  }, [props.busy, hasResult]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [props.busy, hasResult]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (event.key !== "Escape" || mode === "dock") return;
-      setMode(mode === "fullscreen" ? "focus" : "dock");
+      if (event.key !== "Escape" || mode === "closed") return;
+      setMode(mode === "fullscreen" ? "focus" : "closed");
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [mode]);
 
   useEffect(() => {
-    document.body.classList.toggle("stage-locked", mode !== "dock");
+    document.body.classList.toggle("stage-locked", mode !== "closed");
     return () => document.body.classList.remove("stage-locked");
   }, [mode]);
 
@@ -115,27 +119,17 @@ export function ModuleWorkspace(props: Props) {
 
   const stage = (
     <div
-      ref={stageRef}
       className={`workspace-stage mode-${mode} ${props.busy ? "is-busy" : ""} ${hasResult ? "has-result" : ""}`}
     >
       <div className="stage-toolbar">
         <div>
           <div className="eyebrow">可视化结果 / 直接操作</div>
           <div className="stage-mode-label">
-            {mode === "dock" ? "停靠模式" : mode === "focus" ? "专注大窗" : "全屏工作台"}
-            {props.busy ? " · 渲染中" : hasResult ? " · 可编辑" : ""}
+            {mode === "fullscreen" ? "全屏工作台" : "运行弹窗"}
+            {props.busy ? " · 渲染中" : hasResult ? " · 可编辑" : " · 等待结果"}
           </div>
         </div>
         <div className="actions" style={{ marginTop: 0 }}>
-          <button
-            className="btn btn-ghost"
-            type="button"
-            onClick={() =>
-              setMode(mode === "dock" ? "focus" : mode === "focus" ? "dock" : "focus")
-            }
-          >
-            {mode === "dock" ? "放大窗口" : mode === "focus" ? "收起大窗" : "收起为大窗"}
-          </button>
           <button
             className="btn btn-ghost"
             type="button"
@@ -171,6 +165,9 @@ export function ModuleWorkspace(props: Props) {
           ) : null}
           <button className="btn btn-primary" type="button" disabled={props.busy} onClick={props.onRun}>
             重新生成
+          </button>
+          <button className="btn btn-ghost" type="button" onClick={() => setMode("closed")}>
+            关闭
           </button>
         </div>
       </div>
@@ -248,7 +245,7 @@ export function ModuleWorkspace(props: Props) {
   );
 
   return (
-    <div className={`workspace ${mode !== "dock" ? "workspace-expanded" : ""}`}>
+    <div className="workspace workspace-input-only">
       <div className="workspace-input">
         <div className="upload-row">
           <div className="upload-card">
@@ -344,27 +341,32 @@ export function ModuleWorkspace(props: Props) {
               props.onRun();
             }}
           >
-            {props.busy ? "运行中…" : "运行并打开可视化窗"}
+            {props.busy ? "运行中…" : "运行并弹出结果窗"}
           </button>
           {props.canGoPrev ? (
             <button className="btn btn-ghost" type="button" onClick={props.onGoPrev}>
               上一步
             </button>
           ) : null}
-          <button className="btn btn-ghost" type="button" onClick={() => setMode("focus")}>
-            打开大窗
-          </button>
+          {hasResult ? (
+            <button className="btn btn-ghost" type="button" onClick={() => setMode("focus")}>
+              打开结果弹窗
+            </button>
+          ) : null}
         </div>
       </div>
 
-      {mode === "dock" ? stage : null}
-
-      {mode !== "dock" ? (
-        <div className={`stage-overlay mode-${mode}`} role="dialog" aria-modal="true">
-          <div className="stage-overlay-backdrop" onClick={() => setMode("dock")} />
-          <div className="stage-overlay-panel">{stage}</div>
-        </div>
-      ) : null}
+      {mode !== "closed"
+        ? createPortal(
+            <div className={`stage-overlay mode-${mode}`} role="dialog" aria-modal="true">
+              <div className="stage-overlay-backdrop" onClick={() => setMode("closed")} />
+              <div className="stage-overlay-panel" onClick={(e) => e.stopPropagation()}>
+                {stage}
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }

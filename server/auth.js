@@ -9,7 +9,6 @@ import {
   findUserById,
   getSession,
   publicUser,
-  setUserPassword,
 } from "./store.js";
 
 const COOKIE = "desk_session";
@@ -156,15 +155,8 @@ export function registerUser({ email, password, name }) {
   const cleanPassword = assertPasswordPolicy(password);
   const { salt, passwordHash } = hashPassword(cleanPassword);
 
-  const existing = findUserByEmail(cleanEmail);
-  if (existing) {
-    // Cursor-only rows (no password yet) can finish email registration by setting a password.
-    if (!existing.passwordHash || !existing.salt) {
-      const updated = setUserPassword(existing.id, { passwordHash, salt, name });
-      const token = createSession(updated.id);
-      return { user: publicUser(updated), token };
-    }
-    throw new Error("该邮箱已注册，请切换到「邮箱登录」");
+  if (findUserByEmail(cleanEmail)) {
+    throw new Error("该邮箱已注册，请切换到「邮箱登录」或使用 Cursor 身份进入");
   }
 
   const user = createUser({ email: cleanEmail, passwordHash, salt, name });
@@ -176,7 +168,7 @@ export function loginUser({ email, password }) {
   const user = findUserByEmail(email);
   if (!user) throw new Error("邮箱或密码错误");
   if (!user.passwordHash || !user.salt) {
-    throw new Error("该邮箱尚未设置密码，请先「邮箱注册」设置密码，或使用 Cursor 身份进入");
+    throw new Error("该邮箱通过 Cursor 身份创建，请使用「Cursor 身份进入」，不能用邮箱密码登录");
   }
   if (!verifyPassword(String(password || ""), user)) {
     throw new Error("邮箱或密码错误");
