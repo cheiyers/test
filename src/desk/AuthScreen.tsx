@@ -9,7 +9,7 @@ type Props = {
 };
 
 export function AuthScreen({ onSuccess, onBackHome }: Props) {
-  const [mode, setMode] = useState<Mode>("login");
+  const [mode, setMode] = useState<Mode>("register");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
@@ -23,7 +23,11 @@ export function AuthScreen({ onSuccess, onBackHome }: Props) {
       await enterWithCursor();
       onSuccess();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Cursor 身份登录失败");
+      setError(
+        err instanceof Error
+          ? err.message
+          : "当前访客没有 Cursor 身份，请改用邮箱注册/登录",
+      );
     } finally {
       setBusy(false);
     }
@@ -49,8 +53,7 @@ export function AuthScreen({ onSuccess, onBackHome }: Props) {
         : {};
       if (!response.ok) {
         throw new Error(
-          (json as { error?: string }).error ||
-            `认证失败（${response.status}），请改用 Cursor 身份进入或重新注册`,
+          (json as { error?: string }).error || `认证失败（${response.status}），请检查邮箱与密码`,
         );
       }
       onSuccess();
@@ -69,16 +72,14 @@ export function AuthScreen({ onSuccess, onBackHome }: Props) {
       </div>
       <div className="auth-hero">
         <div className="hero-label reveal reveal-d1">MARKETEAM · AI VIDEO DESK</div>
-        <h1 className="hero-title gradient-title reveal reveal-d2">进入你的工作台</h1>
+        <h1 className="hero-title gradient-title reveal reveal-d2">
+          {mode === "login" ? "登录后开始创作" : "注册你的工作台"}
+        </h1>
         <p className="hero-copy reveal reveal-d3">
-          私有应用已通过 Cursor 登录鉴权。优先使用 Cursor 身份进入；邮箱账号仅作备用。
+          其他人打开链接后可用邮箱注册进入；每人独立密钥与镜头。已用 Cursor 打开时也可一键进入。
         </p>
       </div>
       <div className="auth-card reveal reveal-d4">
-        <button className="btn btn-primary" type="button" disabled={busy} onClick={() => void handleCursorEnter()}>
-          {busy ? "处理中…" : "使用 Cursor 身份进入工作台"}
-        </button>
-        <p className="auth-or">或使用邮箱{mode === "login" ? "登录" : "注册"}</p>
         <form className="field-grid" onSubmit={handleSubmit}>
           {mode === "register" ? (
             <div className="field">
@@ -113,8 +114,8 @@ export function AuthScreen({ onSuccess, onBackHome }: Props) {
             <p className="field-hint">密码至少 10 位，且必须同时包含字母和数字</p>
           </div>
           {error ? <p className="error">{error}</p> : null}
-          <button className="btn btn-ghost" type="submit" disabled={busy}>
-            {busy ? "处理中…" : mode === "login" ? "邮箱登录" : "邮箱注册"}
+          <button className="btn btn-primary" type="submit" disabled={busy}>
+            {busy ? "处理中…" : mode === "login" ? "登录并进入工作台" : "注册并进入"}
           </button>
         </form>
         <button
@@ -125,7 +126,11 @@ export function AuthScreen({ onSuccess, onBackHome }: Props) {
             setError("");
           }}
         >
-          {mode === "login" ? "没有邮箱账号？去注册" : "已有邮箱账号？去登录"}
+          {mode === "login" ? "没有账号？去注册" : "已有账号？去登录"}
+        </button>
+        <p className="auth-or">可选</p>
+        <button className="btn btn-ghost" type="button" disabled={busy} onClick={() => void handleCursorEnter()}>
+          使用 Cursor 身份进入
         </button>
         {onBackHome ? (
           <button className="auth-switch" type="button" onClick={onBackHome} style={{ display: "block", marginTop: 12 }}>

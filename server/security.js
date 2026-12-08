@@ -42,10 +42,10 @@ export function checkRateLimit(key, limit, windowMs) {
 }
 
 export function clientIp(req) {
-  const forwarded = String(req.headers["x-forwarded-for"] || "")
-    .split(",")[0]
-    .trim();
-  return forwarded || req.socket?.remoteAddress || "unknown";
+  // Prefer Express' trusted proxy resolution (trust proxy) over raw client-supplied XFF.
+  const expressIp = typeof req.ip === "string" ? req.ip.trim() : "";
+  if (expressIp) return expressIp;
+  return req.socket?.remoteAddress || "unknown";
 }
 
 export function rateLimitMiddleware({ name, limit, windowMs }) {

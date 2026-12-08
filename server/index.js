@@ -63,7 +63,29 @@ const port = Number(process.env.PORT || 8787);
 
 const app = express();
 app.set("trust proxy", 1);
-app.use(cors({ origin: true, credentials: true }));
+
+function isAllowedCorsOrigin(origin) {
+  if (!origin) return true;
+  if (!isProd) return true;
+  try {
+    const host = new URL(origin).hostname.toLowerCase();
+    if (host === "marketeam-studio.apps.grok.bot") return true;
+    if (host.endsWith(".apps.grok.bot") && host.includes("marketeam-studio")) return true;
+    if (host === "127.0.0.1" || host === "localhost") return true;
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      callback(null, isAllowedCorsOrigin(origin));
+    },
+    credentials: true,
+  }),
+);
 app.use(cookieParser());
 app.use(express.json({ limit: "8mb" }));
 
