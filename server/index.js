@@ -65,17 +65,22 @@ const app = express();
 app.set("trust proxy", 1);
 
 function isAllowedCorsOrigin(origin) {
+  // Same-origin browser calls send no Origin; reflect nothing extra in production.
   if (!origin) return true;
-  if (!isProd) return true;
+  if (!isProd) {
+    try {
+      const host = new URL(origin).hostname.toLowerCase();
+      return host === "127.0.0.1" || host === "localhost";
+    } catch {
+      return false;
+    }
+  }
   try {
     const host = new URL(origin).hostname.toLowerCase();
-    if (host === "marketeam-studio.apps.grok.bot") return true;
-    if (host.endsWith(".apps.grok.bot") && host.includes("marketeam-studio")) return true;
-    if (host === "127.0.0.1" || host === "localhost") return true;
+    return host === "marketeam-studio.apps.grok.bot";
   } catch {
     return false;
   }
-  return false;
 }
 
 app.use(

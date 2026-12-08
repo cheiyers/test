@@ -15,7 +15,9 @@ export function AuthScreen({ onSuccess, onBackHome }: Props) {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [hint, setHint] = useState("忘记密码：用 Cursor 打开本应用后，切到「注册」再提交同一邮箱即可重置");
+  const [hint, setHint] = useState(
+    "忘记密码：需用与该邮箱绑定的 Cursor 账号打开应用后，再在注册页提交以重置",
+  );
 
   async function handleCursorEnter() {
     setBusy(true);
@@ -67,7 +69,7 @@ export function AuthScreen({ onSuccess, onBackHome }: Props) {
           {mode === "login" ? "登录后开始创作" : "注册 / 重置密码"}
         </h1>
         <p className="hero-copy reveal reveal-d3">
-          使用邮箱进入工作台。若提示已注册或密码错误，请先通过 Cursor 打开应用，再到注册页提交以重置密码。
+          使用邮箱进入工作台。仅当 Cursor 账号邮箱与注册邮箱一致（或已绑定）时，才能在注册页重置密码。
         </p>
       </div>
       <div className="auth-card reveal reveal-d4">

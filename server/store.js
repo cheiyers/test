@@ -185,14 +185,15 @@ export function findOrCreateCursorUser({ cursorSub, email, name }) {
   return created;
 }
 
-/** Update password hash for an existing account (Cursor-gated reclaim only). */
-export function setUserPassword(userId, { passwordHash, salt, name }) {
+/** Update password hash for an existing account (owner-gated reclaim only). */
+export function setUserPassword(userId, { passwordHash, salt, name, cursorSub }) {
   const users = listUsers();
   const user = users.find((u) => u.id === userId);
   if (!user) throw new Error("用户不存在");
   user.passwordHash = passwordHash;
   user.salt = salt;
   if (name) user.name = String(name).trim() || user.name;
+  if (cursorSub && !user.cursorSub) user.cursorSub = String(cursorSub);
   saveUsers(users);
   return user;
 }

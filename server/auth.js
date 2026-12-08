@@ -151,8 +151,9 @@ function assertPasswordPolicy(password) {
 }
 
 /**
- * Register, or reclaim an existing email when the caller already passed the Cursor apps gate.
- * Reclaim lets owners reset a forgotten password without account-takeover from the public internet.
+ * Register a new email account.
+ * Password reset for an existing account is allowed only when the verified Cursor
+ * identity owns that account (same cursorSub, or same verified email).
  */
 export async function registerUser(req, { email, password, name }) {
   const cleanEmail = String(email || "").trim().toLowerCase();
@@ -165,10 +166,24 @@ export async function registerUser(req, { email, password, name }) {
   const existing = findUserByEmail(cleanEmail);
   if (existing) {
     const identity = await getIdentity(req);
-    if (!(identity.verified && identity.kind === "person")) {
-      throw new Error("该邮箱已注册。请切换到「邮箱登录」；若忘记密码，请先用 Cursor 打开应用后再点注册以重置密码");
+    const identityEmail = String(identity?.email || "")
+      .trim()
+      .toLowerCase();
+    const ownsBySub =
+      Boolean(identity?.verified && identity.kind === "person" && existing.cursorSub) &&
+      existing.cursorSub === identity.sub;
+    const ownsByEmail =
+      Boolean(identity?.verified && identity.kind === "person" && identityEmail) &&
+      identityEmail === cleanEmail;
+    if (!ownsBySub && !ownsByEmail) {
+      throw new Error("该邮箱已注册，请切换到「邮箱登录」");
     }
-    const updated = setUserPassword(existing.id, { passwordHash, salt, name });
+    const updated = setUserPassword(existing.id, {
+      passwordHash,
+      salt,
+      name,
+      cursorSub: identity.sub,
+    });
     const token = createSession(updated.id);
     return { user: publicUser(updated), token, reclaimed: true };
   }
@@ -180,12 +195,12 @@ export async function registerUser(req, { email, password, name }) {
 
 export function loginUser({ email, password }) {
   const user = findUserByEmail(email);
-  if (!user) throw new Error("邮箱或密码错误。若还没有账号请先注册；忘记密码请用 Cursor 打开后再次注册以重置");
+  if (!user) throw new Error("邮箱或密码错误。若还没有账号请先注册");
   if (!user.passwordHash || !user.salt) {
-    throw new Error("该邮箱尚未设置密码，请先注册（Cursor 打开应用时会允许重置）");
+    throw new Error("该邮箱尚未设置密码，请先注册");
   }
   if (!verifyPassword(String(password || ""), user)) {
-    throw new Error("邮箱或密码错误。忘记密码请用 Cursor 打开应用后，在注册页再次提交以重置");
+    throw new Error("邮箱或密码错误");
   }
   const token = createSession(user.id);
   return { user: publicUser(user), token };
