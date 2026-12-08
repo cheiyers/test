@@ -1,10 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
-const links = [
-  { label: '简介', href: '#about' },
-  { label: 'Drift AI', href: '#drift-ai' },
-  { label: '作品集', href: '#features' },
-]
+const links = [{ label: '制作台', href: '#desk' }]
 
 const lineEase = { transitionTimingFunction: 'cubic-bezier(0.77, 0, 0.175, 1)' }
 

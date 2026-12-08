@@ -1,6 +1,4 @@
 import { useEffect, useState } from 'react'
-import { AboutSection } from './components/AboutSection.tsx'
-import { FeaturesSection } from './components/FeaturesSection.tsx'
 import { Navbar } from './components/Navbar.tsx'
 import { ProductionDesk } from './components/ProductionDesk.tsx'
 
@@ -20,7 +18,7 @@ export default function App() {
 
   return (
     <main>
-      <section id="landing" className="relative mb-[-25px] h-screen overflow-hidden">
+      <section id="landing" className="relative h-screen overflow-hidden">
         <video
           className="absolute inset-0 h-full w-full object-cover"
           src="https://r2.motionsites.dev/motionsites/assets/73dbfd8ef105.mp4"
@@ -61,8 +59,6 @@ export default function App() {
           </div>
         </div>
       </section>
-      <AboutSection />
-      <FeaturesSection />
     </main>
   )
 }
