@@ -19,6 +19,8 @@
     columns: [],
     source: "",
     schemes: [],
+    activeSchemeName: "",
+    fileName: "schindler-po",
     editingColId: null,
     dragColId: null,
     dragActive: false,
@@ -616,21 +618,80 @@
     });
   }
 
-  function renderSchemeSelect() {
-    const sel = $("schemeSelect");
-    const current = sel.value;
-    sel.innerHTML = "";
-    const placeholder = document.createElement("option");
-    placeholder.value = "";
-    placeholder.textContent = state.schemes.length ? "选择已存方案" : "暂无已存方案";
-    sel.appendChild(placeholder);
-    state.schemes.forEach(function (s, i) {
-      const opt = document.createElement("option");
-      opt.value = String(i);
-      opt.textContent = s.name;
-      sel.appendChild(opt);
+  function currentSchemeSnap(name) {
+    return F.captureScheme(
+      name || state.activeSchemeName,
+      Array.from(state.selectedFields),
+      state.extraKeywords,
+      state.columns,
+      state.fileName
+    );
+  }
+
+  function sameScheme(a, b) {
+    if (!a || !b) return false;
+    function pick(s) {
+      return JSON.stringify({
+        selectedFields: (s.selectedFields || []).slice().sort(),
+        extraKeywords: s.extraKeywords || [],
+        columns: s.columns || [],
+        fileName: s.fileName || "",
+      });
+    }
+    return pick(a) === pick(b);
+  }
+
+  function renderSchemeList() {
+    const box = $("schemeList");
+    if (!box) return;
+    if (!state.schemes.length) {
+      box.innerHTML = '<p class="hint" style="margin:0">还没有保存的方案。输入名称后点「添加」。</p>';
+      return;
+    }
+    const now = currentSchemeSnap();
+    box.innerHTML = state.schemes
+      .map(function (s) {
+        const on = state.activeSchemeName === s.name;
+        const dirty = on && !sameScheme(now, s);
+        return (
+          '<div class="scheme-row' +
+          (on ? " on" : "") +
+          '" data-scheme="' +
+          escapeAttr(s.name) +
+          '"><span class="name">' +
+          escapeHtml(s.name) +
+          "</span>" +
+          (dirty ? '<em class="dirty">已改动</em>' : "") +
+          '<button type="button" data-del-scheme="' +
+          escapeAttr(s.name) +
+          '" title="删除">×</button></div>'
+        );
+      })
+      .join("");
+    box.querySelectorAll(".scheme-row").forEach(function (row) {
+      row.addEventListener("click", function (e) {
+        if (e.target.closest("[data-del-scheme]")) return;
+        applySchemeByName(row.dataset.scheme);
+      });
     });
-    if (current && Number(current) < state.schemes.length) sel.value = current;
+    box.querySelectorAll("[data-del-scheme]").forEach(function (btn) {
+      btn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        deleteSchemeByName(btn.dataset.delScheme);
+      });
+    });
+  }
+
+  function escapeHtml(s) {
+    return String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function escapeAttr(s) {
+    return escapeHtml(s);
   }
 
   function renderFields() {
@@ -650,7 +711,7 @@
       $("keywordFields").appendChild(label);
     });
     renderCustomChips();
-    renderSchemeSelect();
+    renderSchemeList();
   }
 
   function resultColumns() {
@@ -786,6 +847,7 @@
     const input = focusFormula === false ? $("colFormatHeader") : $("colFormatFormula");
     input.focus();
     input.select();
+    renderFormulaBar();
   }
 
   function closeColFormat() {
@@ -1854,15 +1916,37 @@
     });
     if (idx >= 0) state.schemes[idx] = snap;
     else state.schemes.push(snap);
-    renderSchemeSelect();
-    $("schemeSelect").value = String(idx >= 0 ? idx : state.schemes.length - 1);
+    state.activeSchemeName = name;
+    $("schemeName").value = "";
     savePrefs();
-    toast(idx >= 0 ? "已更新方案「" + name + "」" : "已保存方案「" + name + "」");
+    renderSchemeList();
+    toast(idx >= 0 ? "已更新方案「" + name + "」" : "已添加方案「" + name + "」");
   }
 
-  function applyScheme() {
-    const idx = Number($("schemeSelect").value);
-    const scheme = state.schemes[idx];
+  function updateActiveScheme() {
+    if (!state.activeSchemeName) {
+      toast("请先点选一个已保存的方案，或先添加");
+      return;
+    }
+    const idx = state.schemes.findIndex(function (s) {
+      return s.name === state.activeSchemeName;
+    });
+    if (idx < 0) {
+      toast("没有当前方案可更新");
+      return;
+    }
+    const snap = currentSchemeSnap(state.activeSchemeName);
+    snap.name = state.activeSchemeName;
+    state.schemes[idx] = snap;
+    savePrefs();
+    renderSchemeList();
+    toast("已更新「" + state.activeSchemeName + "」");
+  }
+
+  function applySchemeByName(name) {
+    const scheme = state.schemes.find(function (s) {
+      return s.name === name;
+    });
     if (!scheme) {
       toast("请先选择方案");
       return;
@@ -1885,19 +1969,22 @@
     $("schemeName").value = snap.name;
     closeColFormat();
     render();
-    toast("已应用方案「" + snap.name + "」");
+    toast("已切换到方案「" + snap.name + "」");
   }
 
-  function deleteScheme() {
-    const idx = Number($("schemeSelect").value);
-    const scheme = state.schemes[idx];
-    if (!scheme) {
+  function deleteSchemeByName(name) {
+    const idx = state.schemes.findIndex(function (s) {
+      return s.name === name;
+    });
+    if (idx < 0) {
       toast("请先选择要删除的方案");
       return;
     }
+    const scheme = state.schemes[idx];
     state.schemes.splice(idx, 1);
-    renderSchemeSelect();
+    if (state.activeSchemeName === scheme.name) state.activeSchemeName = "";
     savePrefs();
+    renderSchemeList();
     toast("已删除方案「" + scheme.name + "」");
   }
 
@@ -1920,12 +2007,17 @@
     return s;
   }
 
+  function exportBaseName() {
+    const raw = String(state.fileName || "schindler-po").trim() || "schindler-po";
+    return raw.replace(/[\\/:*?"<>|]+/g, "_").replace(/\.(xlsx|xls|csv|json)$/i, "") || "schindler-po";
+  }
+
   function exportCsv() {
     const matrix = exportMatrix();
     const text = "\ufeff" + matrix.map(function (r) {
       return r.map(csvEscape).join(",");
     }).join("\n");
-    downloadBlob(new Blob([text], { type: "text/csv;charset=utf-8" }), "schindler-po.csv");
+    downloadBlob(new Blob([text], { type: "text/csv;charset=utf-8" }), exportBaseName() + ".csv");
     toast("已导出 CSV（" + (matrix.length - 1) + " 行）");
   }
 
@@ -1939,8 +2031,69 @@
     const ws = XLSX.utils.aoa_to_sheet(matrix);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "订单行");
-    XLSX.writeFile(wb, "schindler-po.xlsx");
+    XLSX.writeFile(wb, exportBaseName() + ".xlsx");
     toast("已导出 Excel（" + (matrix.length - 1) + " 行）");
+  }
+
+  function exportJson() {
+    const data = F.computeOutput(selectedRowObjects(), state.columns, state.extraKeywords);
+    const payload = {
+      fileName: exportBaseName(),
+      columns: state.columns,
+      rows: data,
+    };
+    downloadBlob(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }), exportBaseName() + ".json");
+    toast("已导出 JSON（" + data.length + " 行）");
+  }
+
+  function decodeCsvBytes(bytes) {
+    const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+    if (!u8.length) return "";
+    let start = 0;
+    if (u8[0] === 0xef && u8[1] === 0xbb && u8[2] === 0xbf) start = 3;
+    return new TextDecoder("utf-8").decode(start ? u8.slice(start) : u8);
+  }
+
+  function readTemplateFile(file) {
+    return new Promise(function (resolve, reject) {
+      const reader = new FileReader();
+      reader.onerror = function () {
+        reject(new Error("无法读取模板"));
+      };
+      reader.onload = function () {
+        try {
+          if (!window.XLSX) throw new Error("Excel 库未加载");
+          const buf = new Uint8Array(reader.result);
+          const isCsv = /\.csv$/i.test(file.name) || file.type === "text/csv";
+          const wb = isCsv
+            ? XLSX.read(decodeCsvBytes(buf), { type: "string", raw: false })
+            : XLSX.read(buf, { type: "array" });
+          const sheet = wb.Sheets[wb.SheetNames[0]];
+          const aoa = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: "" });
+          resolve({ name: file.name, aoa: aoa });
+        } catch (err) {
+          reject(err);
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    });
+  }
+
+  function applyTemplate(tpl) {
+    const parsed = F.parseTemplateAoa(tpl.aoa);
+    if (!parsed.headers.length) {
+      toast("模板里没有读到表头");
+      return;
+    }
+    state.columns = F.columnsFromHeaders(parsed.headers, state.extraKeywords);
+    const base = String(tpl.name || "")
+      .split(/[/\\]/)
+      .pop()
+      .replace(/\.(xlsx|xls|csv)$/i, "");
+    if (base) state.fileName = base;
+    closeColFormat();
+    render();
+    toast("已按模板「" + tpl.name + "」生成 " + state.columns.length + " 列");
   }
 
   function downloadBlob(blob, name) {
@@ -2159,6 +2312,12 @@
       if (t.id === "colFormatFormula") {
         col.formula = t.value;
         renderOutputTable();
+        renderSchemeList();
+        savePrefs();
+      }
+      if (t.id === "exportFileName") {
+        state.fileName = t.value;
+        renderSchemeList();
         savePrefs();
       }
     });
@@ -2350,8 +2509,11 @@
       }
     });
     $("btnSaveScheme").addEventListener("click", saveScheme);
-    $("btnApplyScheme").addEventListener("click", applyScheme);
-    $("btnDeleteScheme").addEventListener("click", deleteScheme);
+    $("btnUpdateScheme").addEventListener("click", updateActiveScheme);
+    $("btnDeleteScheme").addEventListener("click", function () {
+      if (!state.activeSchemeName) return toast("请先点选要删除的方案");
+      deleteSchemeByName(state.activeSchemeName);
+    });
     $("schemeName").addEventListener("keydown", function (ev) {
       if (ev.key === "Enter") {
         ev.preventDefault();

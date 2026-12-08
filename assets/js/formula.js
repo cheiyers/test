@@ -6,6 +6,15 @@
     return !!(v && typeof v === "object" && v.__err);
   }
 
+  function truthy(v) {
+    if (v === true) return true;
+    if (v === false || v == null) return false;
+    if (typeof v === "number") return v !== 0 && isFinite(v);
+    const s = String(v).trim();
+    if (!s || s === "0" || /^false$/i.test(s) || s === "否") return false;
+    return true;
+  }
+
   function parseDate(v) {
     if (v instanceof Date && !Number.isNaN(v.getTime())) return v;
     const s = String(v == null ? "" : v).trim();
@@ -1373,9 +1382,29 @@
   };
   Parser.prototype.parse = function () {
     if (!this.peek()) return "";
-    const v = this.parseCmp();
+    const v = this.parseOr();
     if (this.peek()) throw new Error("公式未结束");
     return v;
+  };
+  Parser.prototype.parseOr = function () {
+    let left = this.parseAnd();
+    while (this.peek() && this.peek().t === "id" && /^(OR|或)$/i.test(this.peek().v)) {
+      const nxt = this.tokens[this.i + 1];
+      if (nxt && nxt.t === "op" && nxt.v === "(") break;
+      this.take();
+      left = FN.OR(left, this.parseAnd());
+    }
+    return left;
+  };
+  Parser.prototype.parseAnd = function () {
+    let left = this.parseCmp();
+    while (this.peek() && this.peek().t === "id" && /^(AND|且)$/i.test(this.peek().v)) {
+      const nxt = this.tokens[this.i + 1];
+      if (nxt && nxt.t === "op" && nxt.v === "(") break;
+      this.take();
+      left = FN.AND(left, this.parseCmp());
+    }
+    return left;
   };
   Parser.prototype.parseCmp = function () {
     let left = this.parseConcat();
