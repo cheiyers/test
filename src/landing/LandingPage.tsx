@@ -1,4 +1,4 @@
-import { GraphModulesVisualization } from "./components/GraphModulesVisualization";
+import { CirclesVisualization } from "./components/CirclesVisualization";
 import { Header } from "./components/Header";
 import { LogoTicker } from "./components/LogoTicker";
 import { TypewriterHeading } from "./components/TypewriterHeading";
@@ -9,7 +9,7 @@ const DARK_CHARS = "AI 视频创作台 —— ".length;
 const FEATURES = [
   "多用户登录，密钥与镜头按账号隔离",
   "ANALYZE → PLAN → ASSETS → PROMPT → GENERATE",
-  "按模块绑定不同网站 API，运行后弹窗预览编辑",
+  "按模块绑定不同网站 API，页面内预览编辑",
 ];
 
 type Props = {
@@ -25,7 +25,7 @@ export function LandingPage({ onEnter }: Props) {
         <section className="hero-left anim-fade-up">
           <TypewriterHeading text={HEADING} darkChars={DARK_CHARS} />
           <p className="hero-bridge">
-            Marketeam IDEA BUILDER：上传素材、跑通模块，结果以弹窗编辑，直接生成可下载成片。
+            Marketeam IDEA BUILDER：上传素材、跑通模块、可视化放大编辑，直接生成可下载成片。
           </p>
           <ul className="hero-features">
             {FEATURES.map((item) => (
@@ -52,7 +52,7 @@ export function LandingPage({ onEnter }: Props) {
         </section>
 
         <section className="hero-right">
-          <GraphModulesVisualization />
+          <CirclesVisualization />
         </section>
       </main>
 
