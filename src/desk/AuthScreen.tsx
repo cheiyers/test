@@ -15,9 +15,7 @@ export function AuthScreen({ onSuccess, onBackHome }: Props) {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [hint, setHint] = useState(
-    "忘记密码：需用与该邮箱绑定的 Cursor 账号打开应用后，再在注册页提交以重置",
-  );
+  const [hint] = useState("已有账号请直接登录；新用户请注册。也可使用 Cursor 身份进入");
 
   async function handleCursorEnter() {
     setBusy(true);
@@ -44,10 +42,7 @@ export function AuthScreen({ onSuccess, onBackHome }: Props) {
       if (mode === "login") {
         await login(email.trim(), password);
       } else {
-        const result = await register(email.trim(), password, name || undefined);
-        if (result.reclaimed) {
-          setHint("已通过 Cursor 身份重置该邮箱密码并登录");
-        }
+        await register(email.trim(), password, name || undefined);
       }
       onSuccess();
     } catch (err) {
@@ -66,10 +61,10 @@ export function AuthScreen({ onSuccess, onBackHome }: Props) {
       <div className="auth-hero">
         <div className="hero-label reveal reveal-d1">MARKETEAM · AI VIDEO DESK</div>
         <h1 className="hero-title gradient-title reveal reveal-d2">
-          {mode === "login" ? "登录后开始创作" : "注册 / 重置密码"}
+          {mode === "login" ? "登录后开始创作" : "注册你的工作台"}
         </h1>
         <p className="hero-copy reveal reveal-d3">
-          使用邮箱进入工作台。仅当 Cursor 账号邮箱与注册邮箱一致（或已绑定）时，才能在注册页重置密码。
+          使用邮箱注册或登录进入工作台；也可在下方使用 Cursor 身份进入。
         </p>
       </div>
       <div className="auth-card reveal reveal-d4">
@@ -109,7 +104,7 @@ export function AuthScreen({ onSuccess, onBackHome }: Props) {
           {error ? <p className="error">{error}</p> : null}
           {hint ? <p className="field-hint">{hint}</p> : null}
           <button className="btn btn-primary" type="submit" disabled={busy}>
-            {busy ? "处理中…" : mode === "login" ? "登录并进入工作台" : "注册 / 重置并进入"}
+            {busy ? "处理中…" : mode === "login" ? "登录并进入工作台" : "注册并进入"}
           </button>
         </form>
         <button
@@ -120,7 +115,7 @@ export function AuthScreen({ onSuccess, onBackHome }: Props) {
             setError("");
           }}
         >
-          {mode === "login" ? "没有账号或忘记密码？去注册/重置" : "已有账号？去登录"}
+          {mode === "login" ? "没有账号？去注册" : "已有账号？去登录"}
         </button>
         <p className="auth-or">可选</p>
         <button className="btn btn-ghost" type="button" disabled={busy} onClick={() => void handleCursorEnter()}>

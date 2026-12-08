@@ -8,7 +8,6 @@ import {
   findUserById,
   getSession,
   publicUser,
-  setUserPassword,
 } from "./store.js";
 
 async function getIdentity(req) {
@@ -150,12 +149,8 @@ function assertPasswordPolicy(password) {
   return cleanPassword;
 }
 
-/**
- * Register a new email account.
- * Password reset for an existing account is allowed only when the verified Cursor
- * identity owns that account (same cursorSub, or same verified email).
- */
-export async function registerUser(req, { email, password, name }) {
+/** Register a new email account. Never overwrites an existing account's password. */
+export async function registerUser(_req, { email, password, name }) {
   const cleanEmail = String(email || "").trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     throw new Error("请输入有效邮箱");
@@ -163,29 +158,8 @@ export async function registerUser(req, { email, password, name }) {
   const cleanPassword = assertPasswordPolicy(password);
   const { salt, passwordHash } = hashPassword(cleanPassword);
 
-  const existing = findUserByEmail(cleanEmail);
-  if (existing) {
-    const identity = await getIdentity(req);
-    const identityEmail = String(identity?.email || "")
-      .trim()
-      .toLowerCase();
-    const ownsBySub =
-      Boolean(identity?.verified && identity.kind === "person" && existing.cursorSub) &&
-      existing.cursorSub === identity.sub;
-    const ownsByEmail =
-      Boolean(identity?.verified && identity.kind === "person" && identityEmail) &&
-      identityEmail === cleanEmail;
-    if (!ownsBySub && !ownsByEmail) {
-      throw new Error("该邮箱已注册，请切换到「邮箱登录」");
-    }
-    const updated = setUserPassword(existing.id, {
-      passwordHash,
-      salt,
-      name,
-      cursorSub: identity.sub,
-    });
-    const token = createSession(updated.id);
-    return { user: publicUser(updated), token, reclaimed: true };
+  if (findUserByEmail(cleanEmail)) {
+    throw new Error("该邮箱已注册，请切换到「邮箱登录」");
   }
 
   const user = createUser({ email: cleanEmail, passwordHash, salt, name });
