@@ -238,11 +238,11 @@ a {
 .hero-heading {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 64px;
+  font-size: clamp(36px, 5vw, 56px);
   font-weight: 600;
-  line-height: 64px;
-  letter-spacing: -1.5px;
-  min-height: 256px;
+  line-height: 1.15;
+  letter-spacing: -1px;
+  min-height: 7.5rem;
 }
 
 .heading-dark {
@@ -271,7 +271,39 @@ a {
   font-weight: 500;
   line-height: 1.55;
   animation: fade-up-soft 0.8s var(--ease-out) both;
-  animation-delay: 2.8s;
+  animation-delay: 2.4s;
+}
+
+.hero-features {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+  max-width: 34rem;
+  animation: fade-up-soft 0.8s var(--ease-out) both;
+  animation-delay: 2.7s;
+}
+
+.hero-features li {
+  position: relative;
+  padding-left: 18px;
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+.hero-features li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.45em;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #a068ff;
+  box-shadow: 0 0 10px rgba(160, 104, 255, 0.55);
 }
 
 .cta-block {
@@ -645,7 +677,7 @@ a {
   .hero-heading {
     font-size: 48px;
     line-height: 52px;
-    min-height: 208px;
+    min-height: 140px;
   }
 
   .circles-scale {
@@ -676,7 +708,7 @@ a {
     font-size: 36px;
     line-height: 40px;
     letter-spacing: -1px;
-    min-height: 160px;
+    min-height: 120px;
   }
 
   .circles-scale {

@@ -1,4 +1,9 @@
-const NAV = ["Your Team", "Solutions", "Blog", "Pricing"];
+const NAV = [
+  { label: "流水线", href: "#" },
+  { label: "模块能力", href: "#" },
+  { label: "API 绑定", href: "#" },
+  { label: "成片预览", href: "#" },
+];
 
 const LOGO =
   "https://polo-pecan-73837341.figma.site/_assets/v11/17ae538989a509947a8de3892c644664895e69b1.png";
@@ -18,19 +23,19 @@ export function Header({ onLogin, onJoin }: Props) {
           </a>
           <nav className="nav-links" aria-label="Primary">
             {NAV.map((item) => (
-              <a key={item} href="#" className="nav-link" onClick={(e) => e.preventDefault()}>
-                {item}
+              <a key={item.label} href={item.href} className="nav-link" onClick={(e) => e.preventDefault()}>
+                {item.label}
               </a>
             ))}
           </nav>
         </div>
         <div className="header-right">
           <button type="button" className="login-link" onClick={onLogin}>
-            Log In
+            登录
           </button>
           <div className="btn-border-wrap">
             <button className="pill-btn join-btn" type="button" onClick={onJoin}>
-              <span>Join Now</span>
+              <span>开始创作</span>
             </button>
           </div>
         </div>

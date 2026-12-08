@@ -140,7 +140,7 @@ export function CirclesVisualization() {
             {orbit.id === 1 ? (
               <div className="orbit-center counter-spin" style={{ animationDuration: orbit.duration }}>
                 <div className="count-value">{count}k+</div>
-                <div className="count-label">Specialists</div>
+                <div className="count-label">Creators</div>
               </div>
             ) : null}
           </div>

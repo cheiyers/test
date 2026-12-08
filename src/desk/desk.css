@@ -233,8 +233,7 @@ button {
 }
 
 .tilt-scene {
-  perspective: 1400px;
-  transform-style: preserve-3d;
+  position: relative;
 }
 
 .tilt-card {
@@ -244,12 +243,20 @@ button {
   background:
     linear-gradient(180deg, rgba(18, 20, 28, 0.92), rgba(6, 6, 8, 0.96));
   box-shadow:
-    0 30px 80px rgba(0, 0, 0, 0.55),
-    0 0 0 1px rgba(80, 160, 255, 0.08);
+    0 24px 60px rgba(0, 0, 0, 0.45),
+    0 0 0 1px rgba(160, 104, 255, 0.08);
   padding: 1rem 1rem 1.15rem;
-  transform-style: preserve-3d;
-  transition: transform 180ms ease-out;
-  will-change: transform;
+  transition:
+    border-color 280ms ease,
+    box-shadow 280ms ease;
+}
+
+.tilt-card:hover {
+  border-color: rgba(160, 104, 255, 0.55);
+  box-shadow:
+    0 28px 70px rgba(0, 0, 0, 0.5),
+    0 0 0 1px rgba(160, 104, 255, 0.22),
+    0 0 40px rgba(160, 104, 255, 0.18);
 }
 
 .tilt-shine {
@@ -257,8 +264,19 @@ button {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background: linear-gradient(125deg, rgba(120, 190, 255, 0.12), transparent 42%, transparent 58%, rgba(34, 211, 238, 0.08));
-  opacity: 0.85;
+  background: linear-gradient(
+    125deg,
+    rgba(160, 104, 255, 0.14),
+    transparent 42%,
+    transparent 58%,
+    rgba(196, 161, 255, 0.1)
+  );
+  opacity: 0.75;
+  transition: opacity 280ms ease;
+}
+
+.tilt-card:hover .tilt-shine {
+  opacity: 1;
 }
 
 .dashboard-chrome {
@@ -306,13 +324,21 @@ button {
   border-radius: 999px;
   padding: 0.48rem 0.9rem;
   color: var(--mute);
+  transition:
+    color 200ms ease,
+    border-color 200ms ease,
+    background 200ms ease,
+    box-shadow 200ms ease,
+    transform 200ms ease;
 }
 
 .nav-btn.active,
 .nav-btn:hover {
   color: var(--ink);
-  border-color: rgba(160, 104, 255, 0.45);
-  background: rgba(160, 104, 255, 0.14);
+  border-color: rgba(160, 104, 255, 0.55);
+  background: rgba(160, 104, 255, 0.16);
+  box-shadow: 0 0 0 1px rgba(160, 104, 255, 0.12), 0 8px 18px rgba(160, 104, 255, 0.12);
+  transform: translateY(-1px);
 }
 
 .shot-bar {
@@ -402,9 +428,11 @@ button {
 }
 
 .module-card:hover {
-  transform: translateY(-4px) scale(1.01);
-  border-color: rgba(160, 104, 255, 0.45);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+  transform: translateY(-6px) scale(1.02);
+  border-color: rgba(160, 104, 255, 0.65);
+  box-shadow:
+    0 16px 36px rgba(0, 0, 0, 0.4),
+    0 0 24px rgba(160, 104, 255, 0.22);
 }
 
 .module-card.active {
@@ -533,6 +561,15 @@ button {
   background: rgba(255, 255, 255, 0.02);
   padding: 0.9rem;
   animation: card-rise 500ms ease both;
+  transition:
+    border-color 220ms ease,
+    box-shadow 220ms ease;
+}
+
+.workspace-input:hover,
+.workspace-stage:hover {
+  border-color: rgba(160, 104, 255, 0.4);
+  box-shadow: 0 0 0 1px rgba(160, 104, 255, 0.1), 0 12px 28px rgba(160, 104, 255, 0.08);
 }
 
 .workspace-stage.is-busy {
@@ -865,7 +902,7 @@ button {
 }
 
 .btn:hover {
-  transform: translateY(-1px);
+  transform: translateY(-2px);
 }
 
 .btn:disabled {
@@ -875,14 +912,29 @@ button {
 }
 
 .btn-primary {
+  position: relative;
+  overflow: hidden;
   background: linear-gradient(135deg, #7c3aed 0%, #a068ff 55%, #c4a1ff 100%);
   color: #fff;
   font-weight: 650;
   box-shadow: 0 8px 24px rgba(160, 104, 255, 0.28);
 }
 
+.btn-primary::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(120deg, transparent 20%, rgba(255, 255, 255, 0.28) 50%, transparent 80%);
+  transform: translateX(-120%);
+  transition: transform 0.45s ease;
+}
+
 .btn-primary:hover {
-  box-shadow: 0 10px 28px rgba(160, 104, 255, 0.36);
+  box-shadow: 0 12px 32px rgba(160, 104, 255, 0.45);
+}
+
+.btn-primary:hover::after {
+  transform: translateX(120%);
 }
 
 .btn-ghost {
@@ -892,8 +944,9 @@ button {
 }
 
 .btn-ghost:hover {
-  border-color: rgba(160, 104, 255, 0.45);
-  background: rgba(40, 120, 255, 0.08);
+  border-color: rgba(160, 104, 255, 0.55);
+  background: rgba(160, 104, 255, 0.12);
+  box-shadow: 0 0 0 1px rgba(160, 104, 255, 0.18), 0 8px 20px rgba(160, 104, 255, 0.12);
 }
 
 .output-block {
