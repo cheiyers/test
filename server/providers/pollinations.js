@@ -4,18 +4,10 @@
  * Image: GET  https://image.pollinations.ai/prompt/{prompt}
  */
 
+import { safeUpstreamError } from "../security.js";
+
 function encodePrompt(prompt) {
   return encodeURIComponent(String(prompt).slice(0, 1500));
-}
-
-async function readError(response) {
-  const text = await response.text();
-  try {
-    const json = JSON.parse(text);
-    return json.error?.message || json.message || text || `HTTP ${response.status}`;
-  } catch {
-    return text || `HTTP ${response.status}`;
-  }
 }
 
 export async function pollinationsChat({ system, user }) {
@@ -27,8 +19,10 @@ export async function pollinationsChat({ system, user }) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ messages, model: "openai" }),
+    redirect: "error",
+    signal: AbortSignal.timeout(45000),
   });
-  if (!response.ok) throw new Error(await readError(response));
+  if (!response.ok) throw new Error(safeUpstreamError(response.status));
   const json = await response.json();
   const text = json.choices?.[0]?.message?.content;
   if (!text) throw new Error("Pollinations 对话未返回内容");
@@ -43,19 +37,24 @@ export async function pollinationsImage({ prompt, aspectRatio = "16:9", referenc
         ? { width: 640, height: 640 }
         : { width: 768, height: 432 };
 
-  // Classic Pollinations image endpoint is text-to-image; referenceImage is ignored here
-  // but accepted so callers can pass uploads uniformly.
   void referenceImage;
 
   const url =
     `https://image.pollinations.ai/prompt/${encodePrompt(prompt)}` +
     `?width=${size.width}&height=${size.height}&nologo=true&enhance=true&seed=${Date.now() % 100000}`;
 
-  const response = await fetch(url, { method: "GET" });
-  if (!response.ok) throw new Error(await readError(response));
+  const response = await fetch(url, {
+    method: "GET",
+    redirect: "error",
+    signal: AbortSignal.timeout(45000),
+  });
+  if (!response.ok) throw new Error(safeUpstreamError(response.status));
   const buffer = Buffer.from(await response.arrayBuffer());
-  if (buffer.length < 1000) throw new Error("Pollinations 出图结果异常");
+  if (buffer.length < 1000 || buffer.length > 8_000_000) {
+    throw new Error("Pollinations 出图结果异常");
+  }
   const mimeType = response.headers.get("content-type") || "image/jpeg";
+  if (!/^image\//i.test(mimeType)) throw new Error("Pollinations 出图结果异常");
   const imageUrl = `data:${mimeType};base64,${buffer.toString("base64")}`;
   return { imageUrl, mimeType, model: "pollinations", provider: "pollinations" };
 }

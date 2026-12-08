@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { safeUpstreamError } from "../security.js";
 
 /**
  * Reserved Jimeng / Volcengine Visual API adapter.
@@ -41,7 +42,6 @@ export async function createJimengTask(config, { prompt, imageUrl, duration = 5 
     taskId,
     status: "queued",
     progress: 0,
-    raw: json,
   };
 }
 
@@ -74,8 +74,7 @@ export async function getJimengResult(config, taskId) {
     taskId,
     status: mapped,
     progress: mapped === "completed" ? 100 : mapped === "in_progress" ? 55 : 10,
-    videoUrl,
-    raw: json,
+    videoUrl: /^https:\/\//i.test(String(videoUrl || "")) ? videoUrl : "",
   };
 }
 
@@ -138,6 +137,8 @@ async function signedRequest(config, { action, body }) {
       Authorization: authorization,
     },
     body: payload,
+    redirect: "error",
+    signal: AbortSignal.timeout(45000),
   });
 
   const text = await response.text();
@@ -145,11 +146,11 @@ async function signedRequest(config, { action, body }) {
   try {
     json = JSON.parse(text);
   } catch {
-    throw new Error(text || `即梦接口 HTTP ${response.status}`);
+    throw new Error(safeUpstreamError(response.status));
   }
 
   if (!response.ok || (json.code && json.code !== 10000 && json.status !== 10000)) {
-    throw new Error(json.message || jsonResponseError(json) || `即梦接口错误 ${response.status}`);
+    throw new Error(safeUpstreamError(response.status));
   }
   return json;
 }

@@ -6,12 +6,11 @@ import path from "path";
 import { fileURLToPath } from "url";
 import {
   clearSessionCookie,
-  loginUser,
+  ensureGuestSession,
+  loginWithCursorIdentity,
   logoutUser,
   readSessionToken,
-  registerUser,
   requireAuth,
-  setSessionCookie,
 } from "./auth.js";
 import {
   capabilityStatus,
@@ -36,6 +35,7 @@ import {
 import { createJimengTask, getJimengResult } from "./providers/jimeng.js";
 import { pollinationsChat, pollinationsImage } from "./providers/pollinations.js";
 import { createLocalMotionVideo } from "./providers/localMotion.js";
+import { rateLimitMiddleware } from "./security.js";
 
 async function runChat(runtime, payload) {
   if (runtime.provider === "pollinations") return pollinationsChat(payload);
@@ -59,9 +59,42 @@ const isProd = process.env.NODE_ENV === "production";
 const port = Number(process.env.PORT || 8787);
 
 const app = express();
-app.use(cors({ origin: true, credentials: true }));
+app.set("trust proxy", 1);
+
+function isAllowedCorsOrigin(origin) {
+  // Same-origin browser calls send no Origin; reflect nothing extra in production.
+  if (!origin) return true;
+  if (!isProd) {
+    try {
+      const host = new URL(origin).hostname.toLowerCase();
+      return host === "127.0.0.1" || host === "localhost";
+    } catch {
+      return false;
+    }
+  }
+  try {
+    const host = new URL(origin).hostname.toLowerCase();
+    return host === "marketeam-studio.apps.grok.bot";
+  } catch {
+    return false;
+  }
+}
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      callback(null, isAllowedCorsOrigin(origin));
+    },
+    credentials: true,
+  }),
+);
 app.use(cookieParser());
-app.use(express.json({ limit: "25mb" }));
+app.use(express.json({ limit: "8mb" }));
+
+const authLimiter = rateLimitMiddleware({ name: "auth", limit: 20, windowMs: 15 * 60 * 1000 });
+/** Stricter than generic auth — guest mint writes users/sessions/files. */
+const guestLimiter = rateLimitMiddleware({ name: "guest", limit: 8, windowMs: 15 * 60 * 1000 });
+const moduleLimiter = rateLimitMiddleware({ name: "module", limit: 60, windowMs: 15 * 60 * 1000 });
 
 function toBananaConfig(runtime) {
   return {
@@ -92,37 +125,57 @@ app.get("/api/health", (_req, res) => {
   res.json({ ok: true, service: "production-desk", auth: true, perModuleApis: true });
 });
 
-app.get("/api/me", (req, res) => {
-  const token = readSessionToken(req);
-  const session = getSession(token);
-  if (!session) return res.json({ user: null });
-  const user = findUserById(session.userId);
-  if (!user) {
-    destroySession(token);
-    clearSessionCookie(res);
+app.get("/api/me", async (req, res) => {
+  try {
+    const token = readSessionToken(req);
+    const session = getSession(token);
+    if (session) {
+      const user = findUserById(session.userId);
+      if (user) return res.json({ user: publicUser(user) });
+      destroySession(token);
+      clearSessionCookie(res);
+    }
     return res.json({ user: null });
-  }
-  res.json({ user: publicUser(user) });
-});
-
-app.post("/api/auth/register", (req, res) => {
-  try {
-    const { user, token } = registerUser(req.body || {});
-    setSessionCookie(res, token);
-    res.json({ ok: true, user });
   } catch (error) {
-    res.status(400).json({ error: error.message || "注册失败" });
+    return res.status(500).json({ error: error.message || "读取会话失败" });
   }
 });
 
-app.post("/api/auth/login", (req, res) => {
+/** Mint or resume an anonymous guest session (login/register UI removed). */
+app.post("/api/auth/guest", guestLimiter, (req, res) => {
   try {
-    const { user, token } = loginUser(req.body || {});
-    setSessionCookie(res, token);
-    res.json({ ok: true, user });
+    const result = ensureGuestSession(req, res);
+    res.json({ ok: true, user: result.user, token: result.token });
   } catch (error) {
-    res.status(400).json({ error: error.message || "登录失败" });
+    const message = error?.message || "访客会话创建失败";
+    const status = /名额已满|过于频繁/.test(message) ? 429 : 500;
+    if (status === 429) res.setHeader("Retry-After", "60");
+    res.status(status).json({ error: message, code: status === 429 ? "GUEST_LIMIT" : "GUEST_ERROR" });
   }
+});
+
+app.post("/api/auth/cursor", guestLimiter, async (req, res) => {
+  try {
+    const result = await loginWithCursorIdentity(req, res);
+    if (!result?.user) {
+      const guest = ensureGuestSession(req, res);
+      return res.json({ ok: true, user: guest.user, token: guest.token, guest: true });
+    }
+    res.json({ ok: true, user: result.user, token: result.token });
+  } catch (error) {
+    const message = error?.message || "Cursor 身份进入失败";
+    const status = /名额已满|过于频繁/.test(message) ? 429 : 500;
+    if (status === 429) res.setHeader("Retry-After", "60");
+    res.status(status).json({ error: message });
+  }
+});
+
+app.post("/api/auth/register", (_req, res) => {
+  res.status(410).json({ error: "注册已关闭，请直接进入工作台", code: "AUTH_DISABLED" });
+});
+
+app.post("/api/auth/login", (_req, res) => {
+  res.status(410).json({ error: "登录已关闭，请直接进入工作台", code: "AUTH_DISABLED" });
 });
 
 app.post("/api/auth/logout", (req, res) => {
@@ -153,9 +206,9 @@ app.get("/api/setup", requireAuth, (req, res) => {
   });
 });
 
-app.post("/api/setup", requireAuth, (req, res) => {
+app.post("/api/setup", requireAuth, async (req, res) => {
   try {
-    const next = saveUserConfig(req.user.id, req.body || {});
+    const next = await saveUserConfig(req.user.id, req.body || {});
     const caps = capabilityStatus(next);
     res.json({
       ok: true,
@@ -176,11 +229,15 @@ app.get("/api/shots", requireAuth, (req, res) => {
 });
 
 app.put("/api/shots", requireAuth, (req, res) => {
-  const shots = saveUserShots(req.user.id, req.body?.shots || []);
-  res.json({ shots });
+  try {
+    const shots = saveUserShots(req.user.id, req.body?.shots || []);
+    res.json({ shots });
+  } catch (error) {
+    res.status(400).json({ error: error.message || "保存镜头失败" });
+  }
 });
 
-app.post("/api/module/analyze", requireAuth, async (req, res) => {
+app.post("/api/module/analyze", requireAuth, moduleLimiter, async (req, res) => {
   try {
     const ctx = requireModule(req, res, "analyze");
     if (!ctx) return;
@@ -198,7 +255,7 @@ app.post("/api/module/analyze", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/module/plan", requireAuth, async (req, res) => {
+app.post("/api/module/plan", requireAuth, moduleLimiter, async (req, res) => {
   try {
     const ctx = requireModule(req, res, "plan");
     if (!ctx) return;
@@ -217,7 +274,7 @@ app.post("/api/module/plan", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/module/assets", requireAuth, async (req, res) => {
+app.post("/api/module/assets", requireAuth, moduleLimiter, async (req, res) => {
   try {
     const ctx = requireModule(req, res, "assets");
     if (!ctx) return;
@@ -232,7 +289,7 @@ app.post("/api/module/assets", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/module/prompt", requireAuth, async (req, res) => {
+app.post("/api/module/prompt", requireAuth, moduleLimiter, async (req, res) => {
   try {
     const ctx = requireModule(req, res, "prompt");
     if (!ctx) return;
@@ -251,7 +308,7 @@ app.post("/api/module/prompt", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/module/generate", requireAuth, async (req, res) => {
+app.post("/api/module/generate", requireAuth, moduleLimiter, async (req, res) => {
   try {
     const ctx = requireModule(req, res, "generate");
     if (!ctx) return;
@@ -293,6 +350,9 @@ app.post("/api/module/generate", requireAuth, async (req, res) => {
           code: "JIMENG_SETUP_REQUIRED",
         });
       }
+      const jimengImage = [referenceImage, referenceImageUrl].find((v) =>
+        String(v || "").startsWith("data:"),
+      );
       const result = await createJimengTask(
         {
           jimengAccessKey: jimengRuntime.jimengAccessKey,
@@ -302,10 +362,16 @@ app.post("/api/module/generate", requireAuth, async (req, res) => {
           prompt,
           aspectRatio,
           duration,
-          imageUrl: referenceImageUrl || referenceImage,
+          imageUrl: jimengImage,
         },
       );
-      return res.json({ module: "generate", provider: "jimeng", ...result });
+      return res.json({
+        module: "generate",
+        provider: "jimeng",
+        taskId: result.taskId,
+        status: result.status,
+        progress: result.progress,
+      });
     }
 
     const result = await createVideo(toBananaConfig(ctx.runtime), {
@@ -315,13 +381,19 @@ app.post("/api/module/generate", requireAuth, async (req, res) => {
       referenceImage,
       referenceImageUrl,
     });
-    res.json({ module: "generate", provider: ctx.runtime.provider, ...result });
+    res.json({
+      module: "generate",
+      provider: ctx.runtime.provider,
+      taskId: result.taskId,
+      status: result.status,
+      progress: result.progress,
+    });
   } catch (error) {
     res.status(502).json({ error: error.message || "GENERATE 失败" });
   }
 });
 
-app.get("/api/module/generate/:taskId", requireAuth, async (req, res) => {
+app.get("/api/module/generate/:taskId", requireAuth, moduleLimiter, async (req, res) => {
   try {
     const config = getUserConfig(req.user.id);
     const provider = String(req.query.provider || "banana");
@@ -341,7 +413,13 @@ app.get("/api/module/generate/:taskId", requireAuth, async (req, res) => {
         },
         req.params.taskId,
       );
-      return res.json({ provider: "jimeng", ...result });
+      return res.json({
+        provider: "jimeng",
+        taskId: result.taskId,
+        status: result.status,
+        progress: result.progress,
+        videoUrl: result.videoUrl || "",
+      });
     }
 
     const runtime = resolveModuleRuntime(config, "generate");
@@ -361,8 +439,14 @@ app.get("/api/module/generate/:taskId", requireAuth, async (req, res) => {
     if (!bananaRuntime.ready) return res.status(400).json({ error: "视频 API 未配置" });
     const bananaConfig = toBananaConfig(bananaRuntime);
     const result = await getVideoStatus(bananaConfig, req.params.taskId);
-    const videoUrl = resolveVideoUrl(bananaConfig, result);
-    res.json({ provider: "banana", ...result, videoUrl });
+    const videoUrl = await resolveVideoUrl(bananaConfig, result);
+    res.json({
+      provider: "banana",
+      taskId: result.id,
+      status: result.status,
+      progress: result.progress,
+      videoUrl,
+    });
   } catch (error) {
     res.status(502).json({ error: error.message || "查询生成任务失败" });
   }
@@ -370,6 +454,9 @@ app.get("/api/module/generate/:taskId", requireAuth, async (req, res) => {
 
 if (isProd) {
   const dist = path.join(root, "dist");
+  if (!fs.existsSync(path.join(dist, "index.html"))) {
+    console.warn("[desk] dist/ missing — run npm run build before start");
+  }
   app.use(express.static(dist));
   app.get("*", (req, res, next) => {
     if (req.path.startsWith("/api")) return next();
@@ -377,8 +464,15 @@ if (isProd) {
   });
 }
 
-app.listen(port, "127.0.0.1", () => {
-  console.log(`[desk] API listening on http://127.0.0.1:${port}`);
+// Always return JSON for unknown API routes (never HTML 404 pages).
+app.use("/api", (req, res) => {
+  res.status(404).json({ error: `接口不存在: ${req.method} ${req.path}`, code: "NOT_FOUND" });
+});
+
+const host = process.env.HOST || (isProd ? "0.0.0.0" : "127.0.0.1");
+app.listen(port, host, () => {
+  console.log(`[desk] API listening on http://${host}:${port}`);
+  console.log(`[desk] auth routes: /api/auth/guest /api/auth/cursor (login/register disabled)`);
   if (!fs.existsSync(path.join(root, ".data"))) {
     fs.mkdirSync(path.join(root, ".data"), { recursive: true });
   }

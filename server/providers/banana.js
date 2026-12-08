@@ -1,3 +1,5 @@
+import { assertSafeProviderBaseUrl, safeUpstreamError } from "../security.js";
+
 const ASPECT_TO_SIZE = {
   "1:1": "1024x1024",
   "16:9": "1536x1024",
@@ -13,28 +15,22 @@ function authHeaders(config) {
   };
 }
 
-function base(config) {
-  return String(config.bananaBaseUrl || "https://api.147ai.cn").replace(/\/$/, "");
+async function base(config) {
+  const origin = await assertSafeProviderBaseUrl(config.bananaBaseUrl || "https://api.147ai.cn");
+  return origin.replace(/\/$/, "");
 }
 
-async function readError(response) {
-  const text = await response.text();
-  try {
-    const json = JSON.parse(text);
-    return (
-      json.error?.message ||
-      json.message ||
-      json.error ||
-      text ||
-      `HTTP ${response.status}`
-    );
-  } catch {
-    return text || `HTTP ${response.status}`;
-  }
+async function providerFetch(config, path, init = {}) {
+  const root = await base(config);
+  const response = await fetch(`${root}${path}`, {
+    ...init,
+    redirect: "error",
+    signal: AbortSignal.timeout(45000),
+  });
+  return response;
 }
 
 export async function generateImage(config, { prompt, aspectRatio, referenceImage }) {
-  // Prefer Gemini-compatible generateContent on banana image lane when model looks like gemini
   if (String(config.imageModel).includes("gemini") || String(config.imageModel).includes("banana")) {
     return generateGeminiImage(config, { prompt, aspectRatio, referenceImage });
   }
@@ -43,7 +39,6 @@ export async function generateImage(config, { prompt, aspectRatio, referenceImag
 
 async function generateGeminiImage(config, { prompt, aspectRatio, referenceImage }) {
   const model = config.imageModel || "gemini-2.5-flash-image-preview";
-  const url = `${base(config)}/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const parts = [];
 
   if (referenceImage) {
@@ -62,18 +57,21 @@ async function generateGeminiImage(config, { prompt, aspectRatio, referenceImage
     },
   };
 
-  const response = await fetch(url, {
-    method: "POST",
-    headers: authHeaders(config),
-    body: JSON.stringify(body),
-  });
+  const response = await providerFetch(
+    config,
+    `/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+    {
+      method: "POST",
+      headers: authHeaders(config),
+      body: JSON.stringify(body),
+    },
+  );
 
   if (!response.ok) {
-    // Fallback to OpenAI images endpoint if gemini route unavailable
     if (response.status === 404 || response.status === 400) {
       return generateOpenAIImage(config, { prompt, aspectRatio });
     }
-    throw new Error(await readError(response));
+    throw new Error(safeUpstreamError(response.status));
   }
 
   const json = await response.json();
@@ -93,7 +91,6 @@ async function generateGeminiImage(config, { prompt, aspectRatio, referenceImage
 
 async function generateOpenAIImage(config, { prompt, aspectRatio }) {
   const model = config.imageModel || "gpt-image-2";
-  const url = `${base(config)}/v1/images/generations`;
   const body = {
     model,
     prompt,
@@ -101,14 +98,14 @@ async function generateOpenAIImage(config, { prompt, aspectRatio }) {
     n: 1,
   };
 
-  const response = await fetch(url, {
+  const response = await providerFetch(config, "/v1/images/generations", {
     method: "POST",
     headers: authHeaders(config),
     body: JSON.stringify(body),
   });
 
   if (!response.ok) {
-    throw new Error(await readError(response));
+    throw new Error(safeUpstreamError(response.status));
   }
 
   const json = await response.json();
@@ -124,7 +121,7 @@ async function generateOpenAIImage(config, { prompt, aspectRatio }) {
       provider: "banana-openai-image",
     };
   }
-  if (item.url) {
+  if (item.url && /^https:\/\//i.test(item.url)) {
     return {
       imageUrl: item.url,
       mimeType: "image/png",
@@ -136,7 +133,6 @@ async function generateOpenAIImage(config, { prompt, aspectRatio }) {
 }
 
 export async function createVideo(config, input) {
-  const url = `${base(config)}/v1/videos`;
   const body = {
     model: config.videoModel || "Seedance-2.0-fast-480p",
     prompt: input.prompt,
@@ -145,23 +141,23 @@ export async function createVideo(config, input) {
   };
 
   const refs = [];
-  if (input.referenceImageUrl && !String(input.referenceImageUrl).startsWith("data:")) {
+  if (input.referenceImageUrl && String(input.referenceImageUrl).startsWith("data:")) {
     refs.push(input.referenceImageUrl);
-  } else if (input.referenceImage) {
+  } else if (input.referenceImage && String(input.referenceImage).startsWith("data:")) {
     refs.push(input.referenceImage);
   }
   if (refs.length) {
     body.reference_image_urls = refs;
   }
 
-  const response = await fetch(url, {
+  const response = await providerFetch(config, "/v1/videos", {
     method: "POST",
     headers: authHeaders(config),
     body: JSON.stringify(body),
   });
 
   if (!response.ok) {
-    throw new Error(await readError(response));
+    throw new Error(safeUpstreamError(response.status));
   }
 
   const json = await response.json();
@@ -173,13 +169,11 @@ export async function createVideo(config, input) {
     taskId,
     status: json.status || "queued",
     progress: json.progress || 0,
-    raw: json,
   };
 }
 
 export async function getVideoStatus(config, taskId) {
-  const url = `${base(config)}/v1/videos/${encodeURIComponent(taskId)}`;
-  const response = await fetch(url, {
+  const response = await providerFetch(config, `/v1/videos/${encodeURIComponent(taskId)}`, {
     method: "GET",
     headers: {
       Authorization: `Bearer ${config.bananaApiKey}`,
@@ -187,28 +181,31 @@ export async function getVideoStatus(config, taskId) {
     },
   });
   if (!response.ok) {
-    throw new Error(await readError(response));
+    throw new Error(safeUpstreamError(response.status));
   }
-  return response.json();
+  const json = await response.json();
+  return {
+    id: json.id || json.task_id || taskId,
+    status: json.status || "queued",
+    progress: json.progress || 0,
+    video_url: typeof json.video_url === "string" ? json.video_url : "",
+    data: Array.isArray(json.data) ? json.data.slice(0, 1) : undefined,
+  };
 }
 
-export function resolveVideoUrl(config, result) {
+export async function resolveVideoUrl(config, result) {
   if (!result) return "";
-  if (result.video_url && /^https?:\/\//.test(result.video_url)) {
+  if (result.video_url && /^https:\/\//i.test(result.video_url)) {
     return result.video_url;
   }
   const nested = result.data?.[0]?.url;
-  if (nested && /^https?:\/\//.test(nested)) {
+  if (nested && /^https:\/\//i.test(nested)) {
     return nested;
   }
-  const relative = result.video_url || nested;
-  if (relative && String(relative).startsWith("/")) {
-    return `${base(config)}${relative}`;
-  }
-  // Prefer content download endpoint when completed
   const id = result.id || result.task_id;
   if (id && ["completed", "succeeded"].includes(result.status)) {
-    return `${base(config)}/v1/videos/${encodeURIComponent(id)}/content`;
+    const root = await base(config);
+    return `${root}/v1/videos/${encodeURIComponent(id)}/content`;
   }
   return "";
 }
@@ -217,6 +214,9 @@ function splitDataUrl(dataUrl) {
   const match = String(dataUrl).match(/^data:([^;]+);base64,(.+)$/);
   if (!match) {
     throw new Error("参考图格式无效，需要 data URL");
+  }
+  if (match[2].length > 6_000_000) {
+    throw new Error("参考图过大");
   }
   return { mimeType: match[1], data: match[2] };
 }
@@ -239,7 +239,6 @@ function findInlineImage(payload) {
 }
 
 export async function chatCompletion(config, { system, user, temperature = 0.7 }) {
-  const url = `${base(config)}/v1/chat/completions`;
   const body = {
     model: config.chatModel || "gpt-4o-mini",
     temperature,
@@ -248,18 +247,18 @@ export async function chatCompletion(config, { system, user, temperature = 0.7 }
       { role: "user", content: user },
     ],
   };
-  const response = await fetch(url, {
+  const response = await providerFetch(config, "/v1/chat/completions", {
     method: "POST",
     headers: authHeaders(config),
     body: JSON.stringify(body),
   });
   if (!response.ok) {
-    throw new Error(await readError(response));
+    throw new Error(safeUpstreamError(response.status));
   }
   const json = await response.json();
   const text = json.choices?.[0]?.message?.content;
   if (!text) {
     throw new Error("对话接口未返回内容");
   }
-  return { text, model: body.model, raw: json };
+  return { text, model: body.model };
 }
