@@ -107,9 +107,10 @@ export function AuthScreen({ onSuccess, onBackHome }: Props) {
               minLength={10}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="至少 10 位，含字母和数字"
+              placeholder="例如 Pass123456"
               autoComplete={mode === "login" ? "current-password" : "new-password"}
             />
+            <p className="field-hint">密码至少 10 位，且必须同时包含字母和数字</p>
           </div>
           {error ? <p className="error">{error}</p> : null}
           <button className="btn btn-ghost" type="submit" disabled={busy}>

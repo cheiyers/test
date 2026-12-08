@@ -9,6 +9,7 @@ import {
   findUserById,
   getSession,
   publicUser,
+  setUserPassword,
 } from "./store.js";
 
 const COOKIE = "desk_session";
@@ -136,19 +137,36 @@ export async function requireAuth(req, res, next) {
   }
 }
 
-export function registerUser({ email, password, name }) {
-  const cleanEmail = String(email || "").trim().toLowerCase();
+function assertPasswordPolicy(password) {
   const cleanPassword = String(password || "");
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-    throw new Error("请输入有效邮箱");
-  }
   if (cleanPassword.length < 10) {
     throw new Error("密码至少 10 位");
   }
   if (!/[A-Za-z]/.test(cleanPassword) || !/[0-9]/.test(cleanPassword)) {
-    throw new Error("密码需同时包含字母和数字");
+    throw new Error("密码需同时包含字母和数字（例如 Pass123456）");
   }
+  return cleanPassword;
+}
+
+export function registerUser({ email, password, name }) {
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new Error("请输入有效邮箱");
+  }
+  const cleanPassword = assertPasswordPolicy(password);
   const { salt, passwordHash } = hashPassword(cleanPassword);
+
+  const existing = findUserByEmail(cleanEmail);
+  if (existing) {
+    // Cursor-only rows (no password yet) can finish email registration by setting a password.
+    if (!existing.passwordHash || !existing.salt) {
+      const updated = setUserPassword(existing.id, { passwordHash, salt, name });
+      const token = createSession(updated.id);
+      return { user: publicUser(updated), token };
+    }
+    throw new Error("该邮箱已注册，请切换到「邮箱登录」");
+  }
+
   const user = createUser({ email: cleanEmail, passwordHash, salt, name });
   const token = createSession(user.id);
   return { user, token };
@@ -157,6 +175,9 @@ export function registerUser({ email, password, name }) {
 export function loginUser({ email, password }) {
   const user = findUserByEmail(email);
   if (!user) throw new Error("邮箱或密码错误");
+  if (!user.passwordHash || !user.salt) {
+    throw new Error("该邮箱尚未设置密码，请先「邮箱注册」设置密码，或使用 Cursor 身份进入");
+  }
   if (!verifyPassword(String(password || ""), user)) {
     throw new Error("邮箱或密码错误");
   }

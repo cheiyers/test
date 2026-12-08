@@ -132,35 +132,34 @@ export function createUser({ email, passwordHash, salt, name, cursorSub }) {
   return publicUser(user);
 }
 
-/** Map a verified Cursor viewer onto a durable desk user (create or attach). */
+/**
+ * Map a verified Cursor viewer onto a desk user.
+ * Only match by cursorSub — never attach to an existing email account
+ * (that blocked email registration and could hijack password accounts).
+ */
 export function findOrCreateCursorUser({ cursorSub, email, name }) {
   const sub = String(cursorSub || "").trim();
   if (!sub) throw new Error("缺少 Cursor 身份");
 
   const users = listUsers();
-  let user = users.find((u) => u.cursorSub === sub);
-  if (user) {
-    bootstrapUserFiles(user.id);
-    return user;
-  }
-
-  const normalizedEmail = String(email || "").trim().toLowerCase();
-  if (normalizedEmail) {
-    user = users.find((u) => u.email === normalizedEmail);
-    if (user) {
-      user.cursorSub = sub;
-      if (name) user.name = String(name).trim() || user.name;
-      saveUsers(users);
-      bootstrapUserFiles(user.id);
-      return user;
-    }
+  const existing = users.find((u) => u.cursorSub === sub);
+  if (existing) {
+    bootstrapUserFiles(existing.id);
+    return existing;
   }
 
   const digest = crypto.createHash("sha256").update(sub).digest("hex").slice(0, 12);
-  const placeholderEmail = normalizedEmail || `cursor-${digest}@users.local`;
+  const normalizedEmail = String(email || "").trim().toLowerCase();
+  const emailTaken = normalizedEmail
+    ? users.some((u) => u.email === normalizedEmail)
+    : false;
+  // Prefer Cursor email only when it does not collide with an email/password account.
+  const accountEmail =
+    normalizedEmail && !emailTaken ? normalizedEmail : `cursor-${digest}@users.local`;
+
   const created = {
     id: crypto.randomUUID(),
-    email: placeholderEmail,
+    email: accountEmail,
     name: String(name || "Creator").trim() || "Creator",
     passwordHash: "",
     salt: "",
@@ -171,6 +170,18 @@ export function findOrCreateCursorUser({ cursorSub, email, name }) {
   saveUsers(users);
   bootstrapUserFiles(created.id);
   return created;
+}
+
+/** Allow a passwordless Cursor-backed row to gain an email/password login. */
+export function setUserPassword(userId, { passwordHash, salt, name }) {
+  const users = listUsers();
+  const user = users.find((u) => u.id === userId);
+  if (!user) throw new Error("用户不存在");
+  user.passwordHash = passwordHash;
+  user.salt = salt;
+  if (name) user.name = String(name).trim() || user.name;
+  saveUsers(users);
+  return user;
 }
 
 export function publicUser(user) {

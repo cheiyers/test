@@ -5,6 +5,7 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import {
+  clearLogoutOptOut,
   clearSessionCookie,
   loginUser,
   loginWithCursorIdentity,
@@ -133,6 +134,7 @@ app.post("/api/auth/cursor", authLimiter, async (req, res) => {
 app.post("/api/auth/register", authLimiter, (req, res) => {
   try {
     const { user, token } = registerUser(req.body || {});
+    clearLogoutOptOut(res);
     setSessionCookie(res, token);
     res.json({ ok: true, user });
   } catch (error) {
@@ -143,6 +145,7 @@ app.post("/api/auth/register", authLimiter, (req, res) => {
 app.post("/api/auth/login", authLimiter, (req, res) => {
   try {
     const { user, token } = loginUser(req.body || {});
+    clearLogoutOptOut(res);
     setSessionCookie(res, token);
     res.json({ ok: true, user });
   } catch (error) {

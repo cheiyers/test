@@ -882,6 +882,13 @@ button {
   margin-bottom: 0.8rem;
 }
 
+.field-hint {
+  margin: 0.35rem 0 0;
+  color: var(--mute);
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
 .field label {
   display: block;
   margin-bottom: 0.35rem;
