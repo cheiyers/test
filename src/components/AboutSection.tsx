@@ -20,10 +20,10 @@ function Logo() {
 
 export function AboutSection() {
   return (
-    <section className="relative z-10 rounded-t-[25px] bg-[#F6E4CF] px-6 py-20 md:py-32">
+    <section id="about" className="relative z-10 rounded-t-[25px] bg-[#F6E4CF] px-6 py-20 md:py-32">
       <div className="mx-auto flex max-w-3xl flex-col items-center">
         <p className="max-w-lg text-center text-base leading-relaxed text-[#321C04] md:text-lg">
-          We craft tools that move with your rhythm, not over it. Designed for ease, presence, and flow.
+          多家 AI 各做一步。这个网页把它们收进同一个项目，确认一步，再走下一步。
         </p>
         <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
           <button
@@ -33,17 +33,17 @@ export function AboutSection() {
             <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white">
               <Mail size={16} className="text-[#321C04]" />
             </span>
-            <span className="text-xs font-medium tracking-wide uppercase">Say hello</span>
+            <span className="text-xs font-medium tracking-wide uppercase">写给我</span>
           </button>
-          <button
-            type="button"
+          <a
+            href="#features"
             className="inline-flex items-center gap-3 rounded-full bg-[#D9C4AA] py-1.5 pr-6 pl-1.5 text-[#321C04] transition-colors hover:bg-[#CEBA9E]"
           >
             <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white">
               <Plus size={16} />
             </span>
-            <span className="text-xs font-medium tracking-wide uppercase">Stay informed</span>
-          </button>
+            <span className="text-xs font-medium tracking-wide uppercase">看作品</span>
+          </a>
         </div>
       </div>
 
@@ -57,15 +57,13 @@ export function AboutSection() {
         <div className="flex shrink-0 items-center gap-3">
           <Logo />
           <p className="text-xs font-semibold tracking-widest text-[#321C04] uppercase">
-            Calm /
+            选题 /
             <br />
-            Amplified
+            成片
           </p>
         </div>
         <p className="text-2xl leading-[1.3] font-normal text-[#321C04] sm:text-3xl md:text-4xl lg:text-[42px]">
-          We make AI tools and assistants. But, most importantly, we help you remember what gentle
-          productivity looks like when software moves with you, not over you. We create systems that carry
-          the cognitive weight, so you can attend to what truly counts.
+          密钥只留在设置页。文案、出图、视频和配音各选一家。上游一改，下游标为过期，已经生成的画面留在项目里。成片按镜头顺序拼接，并烧录字幕。
         </p>
       </div>
     </section>

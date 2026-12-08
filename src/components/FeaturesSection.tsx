@@ -2,21 +2,18 @@ import { useEffect, useRef, useState } from 'react'
 
 const features = [
   {
-    title: 'Built for ease, not urgency',
-    description:
-      'Drift strips away the noise that makes organizing feel draining. Every surface is made to be soft, quiet, and intuitive so you can move forward, not get stuck decoding.',
+    title: '文案与分镜',
+    description: '口播稿确认之后才生成镜头表。每条镜头有旁白、画面和时长。',
     video: 'https://r2.motionsites.dev/motionsites/assets/7d15c4a1e6be.mp4',
   },
   {
-    title: 'The gentlest way to start',
-    description:
-      'Beginning your day should feel natural, not daunting. Drift eases you into motion with subtle cues and a quiet view of what deserves your energy right now.',
+    title: '关键帧与镜头',
+    description: '先确认关键帧，再生成镜头视频。连点只提交一次。',
     video: 'https://r2.motionsites.dev/motionsites/assets/64f44b8d0615.mp4',
   },
   {
-    title: 'Deep, undivided focus',
-    description:
-      'No interruptions, no clutter. Drift holds you in the present task with a stripped-back layout that softens all else until you are truly ready to shift.',
+    title: '配音与成片',
+    description: '按旁白配音，字幕贴合成片。缺镜头就不导出半成品。',
     video: 'https://r2.motionsites.dev/motionsites/assets/4ad0621c3e47.mp4',
   },
 ]
@@ -101,7 +98,7 @@ export function FeaturesSection() {
       <div className="mx-auto grid gap-16 lg:grid-cols-[400px_1fr] lg:gap-24 xl:grid-cols-[460px_1fr] xl:gap-48">
         <div className="lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col lg:justify-between lg:py-32">
           <h2 className="text-2xl leading-[1.2] font-normal text-white sm:text-3xl lg:text-[46px]">
-            Software that flows with your mind, not over it
+            之后放在这里的，是你生成的成片
           </h2>
 
           <div className="mt-8 hidden flex-col gap-2 lg:flex">
@@ -121,13 +118,13 @@ export function FeaturesSection() {
 
           <div className="mt-8 hidden items-center gap-4 rounded-xl bg-black/25 py-1 pr-1 pl-6 backdrop-blur-md lg:flex">
             <p className="text-sm font-medium text-white">
-              No noise. No complicated systems. Just your day, gently sorted.
+              每一步确认后再继续，已生成的镜头不会自动重跑。
             </p>
             <button
               type="button"
               className="shrink-0 rounded-xl bg-white px-5 py-2.5 text-sm font-medium text-black hover:bg-white/90"
             >
-              Start for free
+              开始创作
             </button>
           </div>
         </div>
@@ -159,6 +156,7 @@ export function FeaturesSection() {
               <p className="mt-6 text-sm leading-relaxed font-medium text-white/60 md:text-base">
                 {feature.description}
               </p>
+              <p className="mt-4 text-xs font-medium tracking-wide text-white/80">作品集 · 待放入</p>
             </article>
           ))}
         </div>

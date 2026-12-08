@@ -18,30 +18,30 @@ export default function App() {
         <Navbar />
         <div className="relative z-10 flex h-full flex-col items-center justify-end px-6 pb-12 text-center md:pb-16">
           <h1 className="text-5xl leading-[1.1] font-normal tracking-tight text-white sm:text-7xl md:text-8xl lg:text-[96px]">
-            <span className="block">Own your time</span>
+            <span className="block">从一个想法</span>
             <span className="block">
-              without{' '}
+              走到
               <em
                 className="not-italic"
                 style={{ fontFamily: "'Instrument Serif', serif", fontStyle: 'italic' }}
               >
-                the stress
+                成片
               </em>
             </span>
           </h1>
           <p className="mt-6 max-w-[420px] text-sm font-medium text-white/80 md:text-base">
-            Drift is a calm, ADHD-friendly planner that turns scattered ideas into a clear path
+            在一个项目里走完选题、文案、分镜、关键帧、镜头、配音和字幕。
           </p>
           <div className="mt-8 flex items-center rounded-xl bg-black/25 py-1 pr-1 pl-6 backdrop-blur-md">
             <p className="hidden text-sm font-medium text-white sm:block">
-              No noise. No complicated systems. Just your day, gently sorted.
+              每一步确认后再继续，已生成的镜头不会自动重跑。
             </p>
-            <p className="text-sm font-medium text-white sm:hidden">No noise. Just your day, gently sorted.</p>
+            <p className="text-sm font-medium text-white sm:hidden">一个项目，走到成片。</p>
             <button
               type="button"
               className="ml-4 shrink-0 rounded-xl bg-white px-5 py-2.5 text-sm font-medium text-black hover:bg-white/90"
             >
-              Start for free
+              开始创作
             </button>
           </div>
         </div>
