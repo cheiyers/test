@@ -1,5 +1,5 @@
 import { FormEvent, useState } from "react";
-import { enterWithCursor } from "./api";
+import { enterWithCursor, login, register } from "./api";
 
 type Mode = "login" | "register";
 
@@ -9,12 +9,13 @@ type Props = {
 };
 
 export function AuthScreen({ onSuccess, onBackHome }: Props) {
-  const [mode, setMode] = useState<Mode>("register");
+  const [mode, setMode] = useState<Mode>("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [hint, setHint] = useState("忘记密码：用 Cursor 打开本应用后，切到「注册」再提交同一邮箱即可重置");
 
   async function handleCursorEnter() {
     setBusy(true);
@@ -38,23 +39,13 @@ export function AuthScreen({ onSuccess, onBackHome }: Props) {
     setBusy(true);
     setError("");
     try {
-      const endpoint = mode === "login" ? "/api/auth/login" : "/api/auth/register";
-      const body =
-        mode === "login" ? { email, password } : { email, password, name: name || undefined };
-      const response = await fetch(endpoint, {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const contentType = response.headers.get("content-type") || "";
-      const json = contentType.includes("application/json")
-        ? await response.json().catch(() => ({}))
-        : {};
-      if (!response.ok) {
-        throw new Error(
-          (json as { error?: string }).error || `认证失败（${response.status}），请检查邮箱与密码`,
-        );
+      if (mode === "login") {
+        await login(email.trim(), password);
+      } else {
+        const result = await register(email.trim(), password, name || undefined);
+        if (result.reclaimed) {
+          setHint("已通过 Cursor 身份重置该邮箱密码并登录");
+        }
       }
       onSuccess();
     } catch (err) {
@@ -73,10 +64,10 @@ export function AuthScreen({ onSuccess, onBackHome }: Props) {
       <div className="auth-hero">
         <div className="hero-label reveal reveal-d1">MARKETEAM · AI VIDEO DESK</div>
         <h1 className="hero-title gradient-title reveal reveal-d2">
-          {mode === "login" ? "登录后开始创作" : "注册你的工作台"}
+          {mode === "login" ? "登录后开始创作" : "注册 / 重置密码"}
         </h1>
         <p className="hero-copy reveal reveal-d3">
-          其他人打开链接后可用邮箱注册进入；每人独立密钥与镜头。已用 Cursor 打开时也可一键进入。
+          使用邮箱进入工作台。若提示已注册或密码错误，请先通过 Cursor 打开应用，再到注册页提交以重置密码。
         </p>
       </div>
       <div className="auth-card reveal reveal-d4">
@@ -111,11 +102,12 @@ export function AuthScreen({ onSuccess, onBackHome }: Props) {
               placeholder="例如 Pass1234"
               autoComplete={mode === "login" ? "current-password" : "new-password"}
             />
-            <p className="field-hint">密码至少 8 位，且必须同时包含字母和数字</p>
+            <p className="field-hint">至少 8 位，需同时包含字母和数字</p>
           </div>
           {error ? <p className="error">{error}</p> : null}
+          {hint ? <p className="field-hint">{hint}</p> : null}
           <button className="btn btn-primary" type="submit" disabled={busy}>
-            {busy ? "处理中…" : mode === "login" ? "登录并进入工作台" : "注册并进入"}
+            {busy ? "处理中…" : mode === "login" ? "登录并进入工作台" : "注册 / 重置并进入"}
           </button>
         </form>
         <button
@@ -126,7 +118,7 @@ export function AuthScreen({ onSuccess, onBackHome }: Props) {
             setError("");
           }}
         >
-          {mode === "login" ? "没有账号？去注册" : "已有账号？去登录"}
+          {mode === "login" ? "没有账号或忘记密码？去注册/重置" : "已有账号？去登录"}
         </button>
         <p className="auth-or">可选</p>
         <button className="btn btn-ghost" type="button" disabled={busy} onClick={() => void handleCursorEnter()}>

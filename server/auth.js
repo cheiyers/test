@@ -9,10 +9,12 @@ import {
   findUserById,
   getSession,
   publicUser,
+  setUserPassword,
 } from "./store.js";
 
 const COOKIE = "desk_session";
 const OPT_OUT = "desk_opt_out";
+const HEADER = "x-desk-session";
 
 function scryptHash(password, salt) {
   return crypto.scryptSync(password, salt, 64).toString("hex");
@@ -79,15 +81,13 @@ export function clearLogoutOptOut(res) {
 }
 
 export function readSessionToken(req) {
+  const header = req.get?.(HEADER) || req.headers?.[HEADER] || "";
+  if (header) return String(header).trim();
   return req.cookies?.[COOKIE] || "";
 }
 
-function hasLogoutOptOut(req) {
-  return req.cookies?.[OPT_OUT] === "1";
-}
-
 async function userFromCursorIdentity(req, res, { setCookie = true, ignoreOptOut = false } = {}) {
-  if (!ignoreOptOut && hasLogoutOptOut(req)) return null;
+  if (!ignoreOptOut && req.cookies?.[OPT_OUT] === "1") return null;
   const identity = await getIdentity(req);
   if (!identity.verified || identity.kind !== "person") return null;
   const user = findOrCreateCursorUser({
@@ -100,12 +100,14 @@ async function userFromCursorIdentity(req, res, { setCookie = true, ignoreOptOut
     setSessionCookie(res, token);
     req.sessionToken = token;
   }
-  return publicUser(user);
+  return { user: publicUser(user), token: req.sessionToken || "" };
 }
 
 export async function loginWithCursorIdentity(req, res) {
   clearLogoutOptOut(res);
-  return userFromCursorIdentity(req, res, { setCookie: true, ignoreOptOut: true });
+  const result = await userFromCursorIdentity(req, res, { setCookie: true, ignoreOptOut: true });
+  if (!result) return null;
+  return result;
 }
 
 export async function requireAuth(req, res, next) {
@@ -122,8 +124,6 @@ export async function requireAuth(req, res, next) {
       destroySession(token);
       clearSessionCookie(res);
     }
-
-    // Do not auto-mint Cursor sessions here — that blocked email register UX and rewrote sessions.json.
     return res.status(401).json({ error: "请先登录", code: "UNAUTHORIZED" });
   } catch (error) {
     return res.status(500).json({ error: error.message || "认证失败", code: "AUTH_ERROR" });
@@ -141,7 +141,11 @@ function assertPasswordPolicy(password) {
   return cleanPassword;
 }
 
-export function registerUser({ email, password, name }) {
+/**
+ * Register, or reclaim an existing email when the caller already passed the Cursor apps gate.
+ * Reclaim lets owners reset a forgotten password without account-takeover from the public internet.
+ */
+export async function registerUser(req, { email, password, name }) {
   const cleanEmail = String(email || "").trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     throw new Error("请输入有效邮箱");
@@ -149,23 +153,30 @@ export function registerUser({ email, password, name }) {
   const cleanPassword = assertPasswordPolicy(password);
   const { salt, passwordHash } = hashPassword(cleanPassword);
 
-  if (findUserByEmail(cleanEmail)) {
-    throw new Error("该邮箱已注册，请切换到「邮箱登录」或使用 Cursor 身份进入");
+  const existing = findUserByEmail(cleanEmail);
+  if (existing) {
+    const identity = await getIdentity(req);
+    if (!(identity.verified && identity.kind === "person")) {
+      throw new Error("该邮箱已注册。请切换到「邮箱登录」；若忘记密码，请先用 Cursor 打开应用后再点注册以重置密码");
+    }
+    const updated = setUserPassword(existing.id, { passwordHash, salt, name });
+    const token = createSession(updated.id);
+    return { user: publicUser(updated), token, reclaimed: true };
   }
 
   const user = createUser({ email: cleanEmail, passwordHash, salt, name });
   const token = createSession(user.id);
-  return { user, token };
+  return { user, token, reclaimed: false };
 }
 
 export function loginUser({ email, password }) {
   const user = findUserByEmail(email);
-  if (!user) throw new Error("邮箱或密码错误");
+  if (!user) throw new Error("邮箱或密码错误。若还没有账号请先注册；忘记密码请用 Cursor 打开后再次注册以重置");
   if (!user.passwordHash || !user.salt) {
-    throw new Error("该邮箱通过 Cursor 身份创建，请使用「Cursor 身份进入」，不能用邮箱密码登录");
+    throw new Error("该邮箱尚未设置密码，请先注册（Cursor 打开应用时会允许重置）");
   }
   if (!verifyPassword(String(password || ""), user)) {
-    throw new Error("邮箱或密码错误");
+    throw new Error("邮箱或密码错误。忘记密码请用 Cursor 打开应用后，在注册页再次提交以重置");
   }
   const token = createSession(user.id);
   return { user: publicUser(user), token };

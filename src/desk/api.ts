@@ -67,21 +67,57 @@ export type SetupStatus = {
   videoModel: string;
 };
 
+const SESSION_KEY = "desk_session_token";
+
+export function getStoredSessionToken() {
+  try {
+    return localStorage.getItem(SESSION_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function setStoredSessionToken(token: string) {
+  try {
+    if (token) localStorage.setItem(SESSION_KEY, token);
+    else localStorage.removeItem(SESSION_KEY);
+  } catch {
+    // ignore storage failures
+  }
+}
+
+export function clearStoredSessionToken() {
+  setStoredSessionToken("");
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const token = getStoredSessionToken();
   const response = await fetch(url, {
     credentials: "include",
-    headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
     ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { "x-desk-session": token } : {}),
+      ...(init?.headers || {}),
+    },
   });
-  const json = await response.json().catch(() => ({}));
+  const contentType = response.headers.get("content-type") || "";
+  const json = contentType.includes("application/json")
+    ? await response.json().catch(() => ({}))
+    : {};
   if (!response.ok) {
-    const err = new Error(json.error || `请求失败 (${response.status})`) as Error & {
-      code?: string;
-    };
-    err.code = json.code;
+    const err = new Error(
+      (json as { error?: string }).error ||
+        `请求失败 (${response.status})${contentType.includes("json") ? "" : "：服务未返回 JSON"}`,
+    ) as Error & { code?: string };
+    err.code = (json as { code?: string }).code;
     throw err;
   }
-  return json as T;
+  const payload = json as T & { token?: string };
+  if (payload && typeof payload === "object" && "token" in payload && payload.token) {
+    setStoredSessionToken(String(payload.token));
+  }
+  return payload as T;
 }
 
 export function fetchMe() {
@@ -89,28 +125,30 @@ export function fetchMe() {
 }
 
 export function enterWithCursor() {
-  return request<{ ok: boolean; user: User }>("/api/auth/cursor", {
+  return request<{ ok: boolean; user: User; token?: string }>("/api/auth/cursor", {
     method: "POST",
     body: "{}",
   });
 }
 
 export function register(email: string, password: string, name?: string) {
-  return request<{ ok: boolean; user: User }>("/api/auth/register", {
+  return request<{ ok: boolean; user: User; token?: string; reclaimed?: boolean }>("/api/auth/register", {
     method: "POST",
     body: JSON.stringify({ email, password, name }),
   });
 }
 
 export function login(email: string, password: string) {
-  return request<{ ok: boolean; user: User }>("/api/auth/login", {
+  return request<{ ok: boolean; user: User; token?: string }>("/api/auth/login", {
     method: "POST",
     body: JSON.stringify({ email, password }),
   });
 }
 
 export function logout() {
-  return request<{ ok: boolean }>("/api/auth/logout", { method: "POST", body: "{}" });
+  return request<{ ok: boolean }>("/api/auth/logout", { method: "POST", body: "{}" }).finally(() => {
+    clearStoredSessionToken();
+  });
 }
 
 export function fetchSetup() {

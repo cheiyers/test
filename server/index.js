@@ -131,7 +131,6 @@ app.get("/api/me", async (req, res) => {
       destroySession(token);
       clearSessionCookie(res);
     }
-    // Do not auto-create a session here; AuthScreen / bootstrap calls /api/auth/cursor explicitly.
     return res.json({ user: null });
   } catch (error) {
     return res.status(500).json({ error: error.message || "读取登录状态失败" });
@@ -140,28 +139,28 @@ app.get("/api/me", async (req, res) => {
 
 app.post("/api/auth/cursor", authLimiter, async (req, res) => {
   try {
-    const user = await loginWithCursorIdentity(req, res);
-    if (!user) {
+    const result = await loginWithCursorIdentity(req, res);
+    if (!result?.user) {
       return res.status(401).json({
         error: "未识别到 Cursor 登录身份，请从应用链接重新打开，或使用邮箱登录",
         code: "CURSOR_IDENTITY_REQUIRED",
       });
     }
-    res.json({ ok: true, user });
+    res.json({ ok: true, user: result.user, token: result.token });
   } catch (error) {
     res.status(500).json({ error: error.message || "Cursor 身份登录失败" });
   }
 });
 
-app.post("/api/auth/register", authLimiter, (req, res) => {
+app.post("/api/auth/register", authLimiter, async (req, res) => {
   try {
-    const { user, token } = registerUser(req.body || {});
+    const { user, token, reclaimed } = await registerUser(req, req.body || {});
     clearLogoutOptOut(res);
     setSessionCookie(res, token);
-    res.json({ ok: true, user });
+    res.json({ ok: true, user, token, reclaimed: Boolean(reclaimed) });
   } catch (error) {
     const message = error?.message || "注册失败";
-    const status = /已注册|有效邮箱|密码/.test(message) ? 400 : 500;
+    const status = /已注册|有效邮箱|密码|重置/.test(message) ? 400 : 500;
     res.status(status).json({ error: message });
   }
 });
@@ -171,7 +170,7 @@ app.post("/api/auth/login", authLimiter, (req, res) => {
     const { user, token } = loginUser(req.body || {});
     clearLogoutOptOut(res);
     setSessionCookie(res, token);
-    res.json({ ok: true, user });
+    res.json({ ok: true, user, token });
   } catch (error) {
     res.status(400).json({ error: error.message || "登录失败" });
   }
