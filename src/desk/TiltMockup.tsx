@@ -5,7 +5,7 @@ type Props = {
   className?: string;
 };
 
-const REST = "perspective(1400px) rotateX(8deg) rotateY(0deg) translateY(0)";
+const REST = "perspective(1400px) rotateX(0deg) rotateY(0deg) translateY(0)";
 
 export function TiltMockup({ children, className = "" }: Props) {
   const sceneRef = useRef<HTMLDivElement>(null);
@@ -17,10 +17,10 @@ export function TiltMockup({ children, className = "" }: Props) {
     const rect = el.getBoundingClientRect();
     const x = (event.clientX - rect.left) / rect.width;
     const y = (event.clientY - rect.top) / rect.height;
-    const rotateY = (x - 0.5) * 16;
-    const rotateX = (0.5 - y) * 12 + 4;
+    const rotateY = (x - 0.5) * 12;
+    const rotateX = (0.5 - y) * 10;
     setTransform(
-      `perspective(1400px) rotateX(${rotateX.toFixed(2)}deg) rotateY(${rotateY.toFixed(2)}deg) translateY(-4px)`
+      `perspective(1400px) rotateX(${rotateX.toFixed(2)}deg) rotateY(${rotateY.toFixed(2)}deg) translateY(0)`
     );
   }
 
