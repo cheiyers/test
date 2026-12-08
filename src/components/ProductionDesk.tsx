@@ -1,5 +1,14 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Clapperboard, Code2, Image, MessageSquare, Plus, Scan } from 'lucide-react'
+import {
+  describeExport,
+  emptyTimeline,
+  missingPieces,
+  recordGeneration,
+  Timeline,
+  withShot,
+  type TimelineState,
+} from './Timeline.tsx'
 
 type ModuleId = 'analyze' | 'plan' | 'assets' | 'prompt' | 'generate'
 type DeskView = 'desk' | 'settings' | 'outputs'
@@ -27,6 +36,28 @@ type OutputItem = {
   shotName: string
   kind: string
   text: string
+  files?: Array<{ name: string; content: string; mime: string }>
+}
+
+type SavedDesk = {
+  shots: Shot[]
+  shotId: string
+  timeline: TimelineState
+  outputs: OutputItem[]
+}
+
+function initialDesk(): SavedDesk {
+  try {
+    const raw = localStorage.getItem('drift-desk')
+    if (raw) {
+      const data = JSON.parse(raw) as SavedDesk
+      if (Array.isArray(data.shots) && data.shots.length > 0 && data.timeline?.clips) return data
+    }
+  } catch {
+    // 忽略损坏的本地记录，从第一个镜头重新开始。
+  }
+  const shot = emptyShot(1)
+  return { shots: [shot], shotId: shot.id, timeline: emptyTimeline(shot.id), outputs: [] }
 }
 
 const modules: Array<{
@@ -78,8 +109,8 @@ const modules: Array<{
     id: 'generate',
     eyebrow: 'GENERATE',
     title: '生成',
-    subtitle: '视频、配音、字幕和成片',
-    blurb: '按镜头顺序拼接。缺视频、配音或字幕时不导出半成品。',
+    subtitle: '视频、配音、字幕和时间线',
+    blurb: '在时间线上排序、替换、裁切、加转场和调色。缺视频、配音或字幕时不导出半成品。',
     suggestion: '生成当前镜头的视频和配音',
     needs: 'video',
   },
@@ -126,10 +157,12 @@ function mask(value: string) {
 }
 
 export function ProductionDesk() {
+  const [desk] = useState(initialDesk)
   const [view, setView] = useState<DeskView>('desk')
   const [moduleId, setModuleId] = useState<ModuleId>('plan')
-  const [shots, setShots] = useState<Shot[]>([emptyShot(1)])
-  const [shotId, setShotId] = useState(shots[0].id)
+  const [shots, setShots] = useState<Shot[]>(desk.shots)
+  const [shotId, setShotId] = useState(desk.shotId)
+  const [timeline, setTimeline] = useState<TimelineState>(desk.timeline)
   const [draft, setDraft] = useState('')
   const [keys, setKeys] = useState<Record<Capability, string>>({
     script: '',
@@ -143,9 +176,13 @@ export function ProductionDesk() {
     video: '',
     speech: '',
   })
-  const [outputs, setOutputs] = useState<OutputItem[]>([])
+  const [outputs, setOutputs] = useState<OutputItem[]>(desk.outputs)
   const [previewOpen, setPreviewOpen] = useState(false)
   const [notice, setNotice] = useState('')
+
+  useEffect(() => {
+    localStorage.setItem('drift-desk', JSON.stringify({ shots, shotId, timeline, outputs }))
+  }, [shots, shotId, timeline, outputs])
 
   const shot = shots.find((item) => item.id === shotId) ?? shots[0]
   const current = modules.find((item) => item.id === moduleId) ?? modules[1]
@@ -219,7 +256,12 @@ export function ProductionDesk() {
         setNotice('配音还没有密钥。视频可以先记一笔，成片仍要等配音。')
       }
       const video = text || '当前镜头视频已排队。连点不会再次提交。'
-      updateShot({ videoNote: video, voiceNote: keys.speech ? '配音已按旁白生成。' : '' }, 'generate')
+      updateShot({ videoNote: video, voiceNote: keys.speech ? '配音已按旁白生成。' : shot.voiceNote }, 'generate')
+      setTimeline((current) => {
+        const clip = current.clips[shot.id]
+        if (!clip) return current
+        return { ...current, clips: { ...current.clips, [shot.id]: recordGeneration(clip) } }
+      })
       addOutput('镜头视频', video)
     }
     setDraft('')
@@ -308,6 +350,7 @@ export function ProductionDesk() {
                 onClick={() => {
                   const next = emptyShot(shots.length + 1)
                   setShots((items) => [...items, next])
+                  setTimeline((current) => withShot(current, next.id))
                   setShotId(next.id)
                 }}
                 className="inline-flex items-center gap-1 rounded-full border border-[#D9C4AA]/40 px-3 py-1.5"
@@ -369,6 +412,9 @@ export function ProductionDesk() {
               </div>
 
               <ModuleFields shot={shot} moduleId={moduleId} onChange={updateShot} />
+              {moduleId === 'generate' ? (
+                <Timeline shots={shots} timeline={timeline} onChange={setTimeline} />
+              ) : null}
 
               <label className="mt-4 block text-sm text-[#D9C4AA]">
                 对这一步写下要求
@@ -407,12 +453,26 @@ export function ProductionDesk() {
                   <button
                     type="button"
                     onClick={() => {
-                      if (!shot.videoNote || !shot.voiceNote) {
-                        setNotice('缺视频或配音，不导出半成品。')
+                      const missing = missingPieces(shots, timeline.picture)
+                      if (missing.length > 0) {
+                        setNotice(`${missing.join('；')}。不导出半成品。`)
                         return
                       }
-                      addOutput('成片', `${shot.name} 已按顺序拼接，并烧录字幕。`)
-                      setNotice('成片已记入输出记录。')
+                      const { summary, srt } = describeExport(shots, timeline)
+                      setOutputs((items) => [
+                        {
+                          id: `${Date.now()}`,
+                          shotName: '成片',
+                          kind: '成片',
+                          text: summary,
+                          files: [
+                            { name: '成片说明.txt', content: summary, mime: 'text/plain' },
+                            { name: '字幕.srt', content: srt, mime: 'application/x-subrip' },
+                          ],
+                        },
+                        ...items.filter((item) => item.kind !== '成片'),
+                      ])
+                      setNotice('成片已按时间线导出，字幕文件可单独下载。')
                     }}
                     className="rounded-full bg-[#D9C4AA] px-5 py-2.5 text-sm font-medium text-[#321C04]"
                   >
@@ -584,6 +644,15 @@ function SettingsPanel({
   )
 }
 
+function downloadFile(name: string, content: string, mime: string) {
+  const url = URL.createObjectURL(new Blob([content], { type: mime }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
 function OutputsPanel({ items }: { items: OutputItem[] }) {
   return (
     <main className="mx-auto max-w-3xl px-5 py-8 md:px-8">
@@ -597,7 +666,17 @@ function OutputsPanel({ items }: { items: OutputItem[] }) {
               <p className="text-xs tracking-wide text-[#D9C4AA]">
                 {item.shotName} · {item.kind}
               </p>
-              <p className="mt-2 text-sm leading-relaxed">{item.text}</p>
+              <p className="mt-2 text-sm leading-relaxed whitespace-pre-wrap">{item.text}</p>
+              {item.files?.map((file) => (
+                <button
+                  key={file.name}
+                  type="button"
+                  onClick={() => downloadFile(file.name, file.content, file.mime)}
+                  className="mt-3 mr-3 text-sm text-[#F6E4CF]"
+                >
+                  下载{file.name}
+                </button>
+              ))}
             </li>
           ))}
         </ul>
