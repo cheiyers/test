@@ -1,5 +1,6 @@
-node_modules/
-package-lock.json
-npm-debug.log*
+node_modules
+dist
+.data
 .DS_Store
-/tmp/
+*.local
+.vite
