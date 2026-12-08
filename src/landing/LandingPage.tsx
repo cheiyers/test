@@ -7,7 +7,7 @@ const HEADING = "AI 视频创作台 —— 分析到成片，一条流水线搞�
 const DARK_CHARS = "AI 视频创作台 —— ".length;
 
 const FEATURES = [
-  "免登录进入工作台，密钥与镜头按本机会话隔离",
+  "Private 应用请先用 Cursor 登录后再打开链接",
   "ANALYZE → PLAN → ASSETS → PROMPT → GENERATE",
   "按模块绑定不同网站 API，页面内预览编辑",
 ];
