@@ -1,5 +1,6 @@
 (function () {
   const F = window.PoFields;
+  const B = window.PoBom;
   const PDFJS_BASE = "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/";
   const pdfjsLib = window["pdfjs-dist/build/pdf"] || window.pdfjsLib;
   if (pdfjsLib) {
@@ -26,11 +27,53 @@
     dragStartX: 0,
     dropBeforeId: undefined,
     suppressHeadClick: false,
+    pdfBuffers: {},
+    pdfPaintToken: 0,
+    rowFilter: "",
+    rowFilterField: "",
+    bomTemplate: null,
+    bomLibrary: [],
+    replacingBomId: null,
+    varMaps: [],
+    lookupTable: null,
+    lookupKey: "",
+    bomRows: [],
+    exportTemplate: null,
+    exportMaps: [],
+    skipRule: { enabled: false, column: "计算数量", empty: true, zero: true },
+    collapsedPanels: {},
   };
+
+  const SAMPLE_EXPORT_AOA = [
+    ["物料编码", "物料名称", "数量", "单位", "采购订单号", "行项目", "订单物料号", "物料描述"],
+  ];
+
+  const SAMPLE_BOM_AOA = [
+    ["子件料号", "子件描述", "单位", "备注"],
+    ["SCREW-M6", "平头套管配套螺丝", "件", "=数量*4"],
+    ["BRKT-01", "装饰吊顶固定支架", "件", "=数量"],
+    ["LED-CORE", "Edge light灯芯", "件", '=IF(VALUE({轿厢宽度})>1400,2,1)*数量'],
+  ];
+  const SAMPLE_LOOKUP_AOA = [
+    ["物料号", "对照料号", "对照描述", "规格"],
+    ["57668963", "LED-ALT", "备用灯条", "白色"],
+    ["57664581", "SLV-04", "套管配件", "M6"],
+    ["57866241", "LED-ALT", "备用灯条", "白色"],
+    ["57886847", "SLV-04", "套管配件", "M6"],
+    ["57886831", "BRKT-ALT", "支架备件", "喷塑"],
+  ];
 
   const $ = function (id) {
     return document.getElementById(id);
   };
+
+  function escapeHtml(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
 
   function toast(msg, ms) {
     const el = $("toast");
@@ -114,8 +157,15 @@
         if (Array.isArray(p.selectedFields)) state.selectedFields = new Set(p.selectedFields);
         if (Array.isArray(p.extraKeywords)) state.extraKeywords = p.extraKeywords;
         if (Array.isArray(p.columns)) state.columns = p.columns;
-        if (typeof p.fileName === "string" && p.fileName.trim()) state.fileName = p.fileName.trim();
-        if (typeof p.activeSchemeName === "string") state.activeSchemeName = p.activeSchemeName;
+        if (p.bomTemplate) state.bomTemplate = p.bomTemplate;
+        if (Array.isArray(p.bomLibrary)) state.bomLibrary = p.bomLibrary;
+        if (Array.isArray(p.varMaps)) state.varMaps = p.varMaps;
+        if (p.lookupTable) state.lookupTable = p.lookupTable;
+        if (p.lookupKey) state.lookupKey = p.lookupKey;
+        if (p.exportTemplate) state.exportTemplate = p.exportTemplate;
+        if (Array.isArray(p.exportMaps)) state.exportMaps = p.exportMaps;
+        if (p.skipRule) state.skipRule = p.skipRule;
+        if (p.collapsedPanels && typeof p.collapsedPanels === "object") state.collapsedPanels = p.collapsedPanels;
         if (!fromV3 && !fromV2) state.selectedFields.add("documentDate");
       }
       const schemeRaw = localStorage.getItem(SCHEMES_KEY);
@@ -127,6 +177,10 @@
     applyNormalized(
       F.normalizeKeywordsAndSelection(state.extraKeywords, Array.from(state.selectedFields))
     );
+    if (B) {
+      state.bomLibrary = B.normalizeLibrary(state.bomLibrary, state.bomTemplate);
+      syncPrimaryTemplate();
+    }
   }
 
   function savePrefs() {
@@ -136,11 +190,64 @@
         selectedFields: Array.from(state.selectedFields),
         extraKeywords: state.extraKeywords,
         columns: state.columns,
-        fileName: state.fileName,
-        activeSchemeName: state.activeSchemeName,
+        bomTemplate: state.bomTemplate,
+        bomLibrary: state.bomLibrary,
+        varMaps: state.varMaps,
+        lookupTable: state.lookupTable,
+        lookupKey: state.lookupKey,
+        exportTemplate: state.exportTemplate,
+        exportMaps: state.exportMaps,
+        skipRule: state.skipRule,
+        collapsedPanels: state.collapsedPanels || {},
       })
     );
     localStorage.setItem(SCHEMES_KEY, JSON.stringify(state.schemes));
+  }
+
+  function panelIds() {
+    return Array.prototype.map.call(document.querySelectorAll("section.panel[data-panel]"), function (el) {
+      return el.getAttribute("data-panel");
+    });
+  }
+
+  function applyPanelCollapsed() {
+    document.querySelectorAll("section.panel[data-panel]").forEach(function (panel) {
+      const id = panel.getAttribute("data-panel");
+      const collapsed = !!(state.collapsedPanels && state.collapsedPanels[id]);
+      panel.classList.toggle("collapsed", collapsed);
+      const btn = panel.querySelector(".panel-toggle");
+      if (btn) btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      const hint = panel.querySelector(".panel-fold-hint");
+      if (hint) hint.textContent = collapsed ? "展开" : "折叠";
+    });
+  }
+
+  function setPanelCollapsed(id, collapsed) {
+    if (!id) return;
+    state.collapsedPanels = state.collapsedPanels || {};
+    if (collapsed) state.collapsedPanels[id] = true;
+    else delete state.collapsedPanels[id];
+    applyPanelCollapsed();
+    savePrefs();
+  }
+
+  function togglePanel(id) {
+    setPanelCollapsed(id, !(state.collapsedPanels && state.collapsedPanels[id]));
+  }
+
+  function expandPanel(id) {
+    setPanelCollapsed(id, false);
+  }
+
+  function setAllPanelsCollapsed(collapsed) {
+    state.collapsedPanels = {};
+    if (collapsed) {
+      panelIds().forEach(function (id) {
+        state.collapsedPanels[id] = true;
+      });
+    }
+    applyPanelCollapsed();
+    savePrefs();
   }
 
   function mergeDiscoveredKeywords(autoSelect) {
@@ -160,11 +267,13 @@
     applyNormalized(F.normalizeKeywordsAndSelection(kept, Array.from(state.selectedFields)));
   }
 
-  function setDocs(docs, source) {
+  function setDocs(docs, source, pdfBuffers) {
     const sourceChanged = Boolean(state.source) && state.source !== source;
     state.docs = ensureDocWarnings(docs || []);
     state.rows = F.flattenDocs(state.docs);
     state.source = source;
+    if (pdfBuffers) state.pdfBuffers = pdfBuffers;
+    else if (source !== "upload") state.pdfBuffers = {};
     state.selectedRows = new Set(
       state.rows.map(function (r) {
         return r.id;
@@ -173,12 +282,294 @@
     mergeDiscoveredKeywords(true);
     const keep = sourceChanged ? [] : state.columns;
     state.columns = F.syncOutputColumns(keep, Array.from(state.selectedFields), state.extraKeywords);
+    const panel = $("docsPanel");
+    if (panel) {
+      panel.hidden = false;
+      expandPanel("docs");
+    }
   }
 
   function selectedRowObjects() {
     return state.rows.filter(function (r) {
       return state.selectedRows.has(r.id);
     });
+  }
+
+  function rowMatchesFilter(row) {
+    const q = String(state.rowFilter || "").trim().toLowerCase();
+    if (!q) return true;
+    const cols = resultColumns();
+    if (state.rowFilterField) {
+      const field = cols.find(function (c) {
+        return c.id === state.rowFilterField;
+      }) || F.fieldById(state.rowFilterField, state.extraKeywords);
+      const v = field ? String(F.fieldValue(row, field) || "") : "";
+      return v.toLowerCase().indexOf(q) >= 0;
+    }
+    if ((row.reviewFlags || []).map(flagLabel).join(" ").toLowerCase().indexOf(q) >= 0) return true;
+    return cols.some(function (c) {
+      return String(F.fieldValue(row, c) || "").toLowerCase().indexOf(q) >= 0;
+    });
+  }
+
+  function visibleRows() {
+    return state.rows.filter(rowMatchesFilter);
+  }
+
+  function updateRowCount() {
+    const el = $("rowCount");
+    if (!el) return;
+    const shown = visibleRows();
+    const visSel = shown.filter(function (r) {
+      return state.selectedRows.has(r.id);
+    }).length;
+    el.textContent =
+      "已选 " +
+      state.selectedRows.size +
+      " / 可见 " +
+      shown.length +
+      " / 共 " +
+      state.rows.length +
+      " 行 · 可见已选 " +
+      visSel +
+      " · " +
+      state.docs.length +
+      " 张 PO";
+  }
+
+  function fillFilterFieldSelect() {
+    const sel = $("rowFilterField");
+    if (!sel) return;
+    const prev = state.rowFilterField || sel.value || "";
+    sel.innerHTML = "";
+    const all = document.createElement("option");
+    all.value = "";
+    all.textContent = "全部列";
+    sel.appendChild(all);
+    resultColumns().forEach(function (c) {
+      const opt = document.createElement("option");
+      opt.value = c.id;
+      opt.textContent = c.label;
+      sel.appendChild(opt);
+    });
+    const exists = prev && Array.prototype.some.call(sel.options, function (o) {
+      return o.value === prev;
+    });
+    sel.value = exists ? prev : "";
+    state.rowFilterField = sel.value;
+    const input = $("rowFilter");
+    if (input && document.activeElement !== input) input.value = state.rowFilter;
+  }
+
+  function bomExtras() {
+    return {
+      bomTemplate: state.bomTemplate || null,
+      bomLibrary: B ? B.normalizeLibrary(state.bomLibrary, state.bomTemplate) : state.bomLibrary || [],
+      varMaps: state.varMaps || [],
+      lookupTable: state.lookupTable || null,
+      lookupKey: state.lookupKey || "",
+      exportTemplate: state.exportTemplate || null,
+      exportMaps: B && B.uniqueExportMaps ? B.uniqueExportMaps(state.exportMaps || []) : state.exportMaps || [],
+      skipRule: state.skipRule || { enabled: false, column: "计算数量", empty: true, zero: true },
+    };
+  }
+
+  function syncPrimaryTemplate() {
+    const lib = B ? B.normalizeLibrary(state.bomLibrary, null) : state.bomLibrary || [];
+    state.bomLibrary = lib;
+    const enabled = lib.filter(function (item) {
+      return item.enabled !== false;
+    });
+    const first = enabled[0] || lib[0] || null;
+    state.bomTemplate = first ? first.template : null;
+  }
+
+  function applyBomExtras(snap) {
+    const lib = B
+      ? B.normalizeLibrary(snap && snap.bomLibrary, snap && snap.bomTemplate)
+      : (snap && Array.isArray(snap.bomLibrary) ? snap.bomLibrary : []);
+    state.bomLibrary = lib;
+    syncPrimaryTemplate();
+    state.varMaps = snap && Array.isArray(snap.varMaps) ? snap.varMaps : [];
+    state.lookupTable = snap && snap.lookupTable ? snap.lookupTable : null;
+    state.lookupKey = snap && snap.lookupKey ? snap.lookupKey : (state.lookupTable && state.lookupTable.key) || "";
+    state.exportTemplate = snap && snap.exportTemplate ? snap.exportTemplate : null;
+    state.exportMaps = snap && Array.isArray(snap.exportMaps) ? snap.exportMaps : [];
+    if (B && B.uniqueExportMaps) state.exportMaps = B.uniqueExportMaps(state.exportMaps);
+    state.skipRule = snap && snap.skipRule
+      ? snap.skipRule
+      : { enabled: false, column: "计算数量", empty: true, zero: true };
+    state.bomRows = [];
+    syncBomMaps();
+    syncExportMaps();
+  }
+
+  function syncBomMaps() {
+    if (!B) return;
+    const vars = B.libraryVariables(state.bomLibrary);
+    if (!vars.length) {
+      if (!(state.bomLibrary || []).length) state.varMaps = [];
+      return;
+    }
+    state.varMaps = B.mergeVarMaps(vars, state.varMaps, state.extraKeywords);
+  }
+
+  function bomHeaderList() {
+    if (!B) return [];
+    if (B.libraryResultHeaders) return B.libraryResultHeaders(state.bomLibrary, activeLookup());
+    return B.resultHeaders(state.bomTemplate, activeLookup());
+  }
+
+  function syncExportMaps() {
+    if (!B) return;
+    if (state.exportMaps && state.exportMaps.length && B.uniqueExportMaps) {
+      state.exportMaps = B.uniqueExportMaps(state.exportMaps);
+    }
+    if (!state.exportTemplate || !state.exportTemplate.headers || !state.exportTemplate.headers.length) {
+      return;
+    }
+    state.exportMaps = B.mergeExportMaps(
+      state.exportTemplate.headers,
+      state.exportMaps,
+      bomHeaderList(),
+      state.extraKeywords
+    );
+    const headers = state.exportMaps.map(function (m) { return m.header; });
+    if (headers.length && headers.indexOf((state.skipRule && state.skipRule.column) || "") < 0) {
+      const hit = headers.find(function (h) { return /数量|用量/.test(h); });
+      state.skipRule = state.skipRule || { enabled: false, empty: true, zero: true };
+      state.skipRule.column = hit || headers[0];
+    }
+  }
+
+  function orderRowById() {
+    const map = {};
+    state.rows.forEach(function (r) {
+      map[r.id] = r;
+    });
+    return map;
+  }
+
+  function skipRuleFromState() {
+    const r = state.skipRule || {};
+    return {
+      enabled: !!r.enabled,
+      column: r.column || (state.exportMaps[0] && state.exportMaps[0].header) || "计算数量",
+      empty: r.empty !== false,
+      zero: r.zero !== false,
+    };
+  }
+
+  function computeFinalExport() {
+    if (!B || !state.exportMaps.length) return [];
+    const maps = B.uniqueExportMaps ? B.uniqueExportMaps(state.exportMaps) : state.exportMaps;
+    const mapped = B.applyExport(
+      B.uniqueRows(state.bomRows || []),
+      orderRowById(),
+      state.extraKeywords,
+      maps,
+      state.rows
+    );
+    return B.filterExportRows(mapped, skipRuleFromState());
+  }
+
+  function resolvedVarMaps() {
+    return (state.varMaps || []).map(function (m) {
+      if (!m || m.mode !== "column" || !m.value) return m;
+      const col = state.columns.find(function (c) {
+        return c.id === m.value;
+      });
+      if (col) return { name: m.name, mode: "formula", value: col.formula || "" };
+      return m;
+    });
+  }
+
+  function activeLookup() {
+    if (!state.lookupTable || !state.lookupTable.rows || !state.lookupTable.rows.length) return null;
+    return Object.assign({}, state.lookupTable, {
+      key: state.lookupKey || state.lookupTable.key || "",
+    });
+  }
+
+  function computeBomRows() {
+    if (!B) {
+      state.bomRows = [];
+      return;
+    }
+    const lib = B.normalizeLibrary(state.bomLibrary, state.bomTemplate);
+    const enabled = B.enabledLibrary ? B.enabledLibrary(lib) : lib.filter(function (item) {
+      return item.enabled !== false;
+    });
+    if (!enabled.length) {
+      state.bomRows = [];
+      return;
+    }
+    state.bomRows = B.computeLibrary
+      ? B.computeLibrary(selectedRowObjects(), lib, resolvedVarMaps(), state.extraKeywords, activeLookup())
+      : B.uniqueRows(B.compute(
+        selectedRowObjects(),
+        enabled[0].template,
+        resolvedVarMaps(),
+        state.extraKeywords,
+        activeLookup(),
+        enabled[0].id
+      ));
+  }
+
+  function sheetToAoa(wb) {
+    const name = wb.SheetNames && wb.SheetNames[0];
+    const sheet = name ? wb.Sheets[name] : null;
+    if (!sheet) return [];
+    const ref = sheet["!ref"];
+    if (!ref) return XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: "" });
+    const range = XLSX.utils.decode_range(ref);
+    const aoa = [];
+    for (let r = range.s.r; r <= range.e.r; r++) {
+      const row = [];
+      for (let c = range.s.c; c <= range.e.c; c++) {
+        const cell = sheet[XLSX.utils.encode_cell({ r: r, c: c })];
+        if (!cell) {
+          row.push("");
+          continue;
+        }
+        if (cell.f) row.push("=" + cell.f);
+        else if (cell.w != null && cell.w !== "") row.push(String(cell.w));
+        else if (cell.v != null) row.push(String(cell.v));
+        else row.push("");
+      }
+      aoa.push(row);
+    }
+    return aoa;
+  }
+
+  function isCsvName(name, mime) {
+    return /\.csv$/i.test(name || "") || mime === "text/csv" || mime === "text/plain";
+  }
+
+  function aoaFromText(text, name) {
+    if (B && B.parseCsv && (isCsvName(name) || !window.XLSX)) {
+      return B.parseCsv(text);
+    }
+    if (!window.XLSX) throw new Error("未加载表格组件");
+    const wb = XLSX.read(text, { type: "string", raw: false });
+    return sheetToAoa(wb);
+  }
+
+  function readTableFile(file) {
+    if (isCsvName(file.name, file.type)) {
+      return file.text().then(function (text) {
+        return { name: file.name, aoa: aoaFromText(text, file.name) };
+      });
+    }
+    return file.arrayBuffer().then(function (buf) {
+      if (!window.XLSX) throw new Error("未加载表格组件");
+      const wb = XLSX.read(new Uint8Array(buf), { type: "array", cellFormula: true, raw: false });
+      return { name: file.name, aoa: sheetToAoa(wb) };
+    });
+  }
+
+  function readTableText(text, name) {
+    return { name: name || "", aoa: aoaFromText(text, name) };
   }
 
   function recognizedSample(field) {
@@ -332,7 +723,9 @@
   }
 
   function renderResultTable() {
+    fillFilterFieldSelect();
     const cols = resultColumns();
+    const shown = visibleRows();
     const table = document.createElement("table");
     const thead = document.createElement("thead");
     const hr = document.createElement("tr");
@@ -346,7 +739,7 @@
     });
     thead.appendChild(hr);
     const tbody = document.createElement("tbody");
-    state.rows.forEach(function (row) {
+    shown.forEach(function (row) {
       const tr = document.createElement("tr");
       const flags = row.reviewFlags || [];
       if (flags.length) {
@@ -383,14 +776,28 @@
         }
         tr.appendChild(td);
       });
+      tr.classList.add("result-row");
+      tr.dataset.po = row.poNumber || "";
+      tr.dataset.line = row.lineNo || "";
+      tr.title = (tr.title ? tr.title + " · " : "") + "点击查看该订单识别内容";
+      tr.addEventListener("click", function (ev) {
+        if (ev.target && ev.target.closest && ev.target.closest("input")) return;
+        jumpToPo(row.poNumber, row.lineNo);
+      });
       tbody.appendChild(tr);
     });
     table.appendChild(thead);
     table.appendChild(tbody);
     $("resultTable").innerHTML = "";
+    if (!shown.length) {
+      const empty = document.createElement("p");
+      empty.className = "hint";
+      empty.style.padding = "12px";
+      empty.textContent = state.rows.length ? "没有符合筛选条件的行" : "还没有识别结果";
+      $("resultTable").appendChild(empty);
+    }
     $("resultTable").appendChild(table);
-    $("rowCount").textContent =
-      "已选 " + state.selectedRows.size + " / " + state.rows.length + " 行 · " + state.docs.length + " 张 PO";
+    updateRowCount();
     $("sourceHint").textContent =
       state.source === "demo"
         ? "当前：三份样张预识别结果"
@@ -536,52 +943,944 @@
     syncFormatBar();
   }
 
+  function extraPairs(item) {
+    const extras = (item && item.extras) || {};
+    return Object.keys(extras)
+      .filter(function (k) {
+        return extras[k];
+      })
+      .map(function (k) {
+        return k + " " + extras[k];
+      });
+  }
+
+  function sumAmounts(doc) {
+    return (doc.items || []).reduce(function (s, it) {
+      const n = parseFloat(String(it.amount || "").replace(/,/g, ""));
+      return s + (isFinite(n) ? n : 0);
+    }, 0);
+  }
+
+  function fmtMoney(n) {
+    if (!isFinite(n)) return "";
+    return n.toFixed(2);
+  }
+
+  function jumpToPo(poNumber, lineNo) {
+    const panel = $("docsPanel");
+    if (panel) {
+      panel.hidden = false;
+      expandPanel("docs");
+    }
+    const id = "po-" + String(poNumber || "").replace(/[^\w-]/g, "");
+    const card = document.getElementById(id);
+    if (!card) {
+      toast("没有找到该订单的识别内容");
+      return;
+    }
+    const scroller = $("docsScroll");
+    if (scroller && scroller.contains(card)) {
+      const sRect = scroller.getBoundingClientRect();
+      const cRect = card.getBoundingClientRect();
+      scroller.scrollBy({ top: cRect.top - sRect.top - 10, behavior: "smooth" });
+    } else {
+      card.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+    card.classList.add("flash");
+    setTimeout(function () {
+      card.classList.remove("flash");
+    }, 1600);
+    if (lineNo) {
+      const row = card.querySelector('tr[data-line="' + lineNo + '"]');
+      if (row) row.classList.add("flash");
+    }
+  }
+
+  function renderSummary() {
+    const box = $("summaryCards");
+    if (!box) return;
+    const docs = state.docs || [];
+    const items = docs.reduce(function (s, d) {
+      return s + ((d.items && d.items.length) || 0);
+    }, 0);
+    const amount = docs.reduce(function (s, d) {
+      return s + sumAmounts(d);
+    }, 0);
+    const missing = docs.reduce(function (s, d) {
+      return (
+        s +
+        (d.items || []).filter(function (it) {
+          return !it.qty || !it.unit;
+        }).length
+      );
+    }, 0);
+    box.innerHTML =
+      '<article class="stat"><label>采购订单</label><strong>' +
+      docs.length +
+      "</strong><span>份 PDF</span></article>" +
+      '<article class="stat"><label>行项目</label><strong>' +
+      items +
+      "</strong><span>已识别</span></article>" +
+      '<article class="stat"><label>未税合计</label><strong>' +
+      (amount ? fmtMoney(amount) : "—") +
+      "</strong><span>CNY</span></article>" +
+      '<article class="stat"><label>缺数量/单位</label><strong>' +
+      missing +
+      "</strong><span>" +
+      (missing ? "请对照原件" : "均已识别") +
+      "</span></article>";
+  }
+
+  function kvHtml(pairs) {
+    return pairs
+      .map(function (pair) {
+        return "<dt>" + escapeHtml(pair[0]) + "</dt><dd>" + escapeHtml(pair[1] || "—") + "</dd>";
+      })
+      .join("");
+  }
+
   function renderDocs() {
     const root = $("docs");
     if (!root) return;
+    renderSummary();
     root.innerHTML = "";
+    const token = ++state.pdfPaintToken;
     state.docs.forEach(function (doc) {
       const el = document.createElement("article");
-      el.className = "doc";
-      const item = (doc.items && doc.items[0]) || {};
-      const file = doc.file || "";
-      const preview = "assets/previews/" + file.replace(/\.pdf$/i, ".png");
+      el.className = "po-card";
+      const po = (doc.header && doc.header.poNumber) || "";
+      el.id = "po-" + String(po || doc.file || "").replace(/[^\w-]/g, "");
+      const items = doc.items || [];
+      const missing = items.filter(function (it) {
+        return !it.qty || !it.unit;
+      }).length;
+      const lineRows = items
+        .map(function (it) {
+          const missQty = !it.qty;
+          const missUnit = !it.unit;
+          const extra = extraPairs(it).join("；");
+          return (
+            '<tr data-line="' +
+            escapeHtml(it.lineNo || "") +
+            '">' +
+            "<td>" +
+            escapeHtml(it.lineNo || "") +
+            "</td>" +
+            "<td>" +
+            escapeHtml(it.materialNo || "—") +
+            "</td>" +
+            '<td class="wrap">' +
+            escapeHtml(it.description || "—") +
+            "</td>" +
+            '<td class="num' +
+            (missQty ? " miss" : "") +
+            '">' +
+            escapeHtml(it.qty || "—") +
+            "</td>" +
+            "<td" +
+            (missUnit ? ' class="miss"' : "") +
+            ">" +
+            escapeHtml(it.unit || "—") +
+            "</td>" +
+            '<td class="num">' +
+            escapeHtml(it.unitPrice || "—") +
+            "</td>" +
+            '<td class="num">' +
+            escapeHtml(it.amount || "—") +
+            "</td>" +
+            '<td class="wrap">' +
+            escapeHtml(extra || "—") +
+            "</td></tr>"
+          );
+        })
+        .join("");
       el.innerHTML =
-        '<div class="doc-head"><div><h3>' +
-        (doc.header.docType || "采购订单") +
-        ' <span class="po">' +
-        (doc.header.poNumber || "") +
+        "<header><div><p class='kicker'>Purchase order</p><h3>No. <span class='po'>" +
+        escapeHtml(po || "—") +
         "</span></h3><div class='meta' style='color:#57534e;font-size:13px'>" +
-        file +
+        escapeHtml(doc.file || "") +
         " · " +
-        (doc.items || []).length +
-        " 条行项目</div></div>" +
-        '<span class="pill">金额 ' +
-        (item.amount || "") +
-        " / 抬头 " +
-        (doc.header.vatTotal || "") +
-        "</span></div>" +
-        '<div class="doc-body"><img alt="" src="' +
-        preview +
-        '"><div><dl class="kv"></dl></div></div>';
-      const dl = el.querySelector(".kv");
-      [
-        ["供应商", doc.header.supplierName],
-        ["交货地址", doc.header.deliveryAddress],
-        ["付款条件", doc.header.paymentTerms],
-        ["交货日期", doc.header.deliveryDate],
-        ["公司代码", doc.header.companyCode],
-        ["工厂", doc.header.plant],
-      ].forEach(function (pair) {
-        const dt = document.createElement("dt");
-        dt.textContent = pair[0];
-        const dd = document.createElement("dd");
-        dd.textContent = pair[1] || "—";
-        dl.appendChild(dt);
-        dl.appendChild(dd);
-      });
+        items.length +
+        " 条行项目 · " +
+        (doc.pageCount || 1) +
+        " 页</div></div>" +
+        '<div class="po-total">未税 ' +
+        escapeHtml((doc.header && doc.header.vatTotal) || fmtMoney(sumAmounts(doc)) || "—") +
+        (missing ? ' <span class="pill warn">缺数量/单位 ' + missing + "</span>" : ' <span class="pill">数量单位已识别</span>') +
+        "</div></header>" +
+        '<div class="po-layout"><div class="po-preview" data-file="' +
+        escapeHtml(doc.file || "") +
+        '"></div><div>' +
+        '<dl class="kv">' +
+        kvHtml([
+          ["供应商", doc.header.supplierName],
+          ["供应商代码", doc.header.supplierCode],
+          ["联系人", doc.header.supplierContact],
+          ["凭证日期", doc.header.documentDate],
+          ["交货日期", doc.header.deliveryDate],
+          ["交货地址", doc.header.deliveryAddress],
+          ["付款条件", doc.header.paymentTerms],
+          ["贸易条款", doc.header.incoterms],
+          ["公司代码", doc.header.companyCode],
+          ["采购组", doc.header.purchaseGroup],
+        ]) +
+        "</dl>" +
+        '<div class="item-block"><table class="mini"><thead><tr>' +
+        "<th>行项目</th><th>物料号</th><th>物料描述</th><th>数量</th><th>单位</th><th>未税单价</th><th>未税金额</th><th>行下字段</th>" +
+        "</tr></thead><tbody>" +
+        (lineRows || '<tr><td colspan="8" class="empty">没有行项目</td></tr>') +
+        "</tbody></table>" +
+        (missing ? '<p class="miss-hint">有 ' + missing + " 行缺少数量或单位，请对照左侧原件纠错。</p>" : "") +
+        "</div></div></div>";
       root.appendChild(el);
+      fillPreview(el.querySelector(".po-preview"), doc.file, token);
     });
+  }
+
+  function fillPreview(box, fileName, token) {
+    if (!box) return;
+    const buffer = state.pdfBuffers && state.pdfBuffers[fileName];
+    if (buffer && pdfjsLib) {
+      paintPdfPreview(box, buffer, token);
+      return;
+    }
+    const preview = "assets/previews/" + String(fileName || "").replace(/\.pdf$/i, ".png");
+    const img = document.createElement("img");
+    img.alt = fileName || "";
+    img.src = preview;
+    img.addEventListener("error", function () {
+      box.innerHTML = '<p class="muted">没有原件预览。上传 PDF 后可在此对照。</p>';
+    });
+    box.innerHTML = "";
+    box.appendChild(img);
+  }
+
+  async function paintPdfPreview(box, buffer, token) {
+    try {
+      const pdf = await pdfjsLib.getDocument({
+        data: buffer.slice(0),
+        cMapUrl: PDFJS_BASE + "cmaps/",
+        cMapPacked: true,
+        standardFontDataUrl: PDFJS_BASE + "standard_fonts/",
+      }).promise;
+      if (token !== state.pdfPaintToken) return;
+      box.innerHTML = "";
+      const max = Math.min(pdf.numPages, 2);
+      for (let i = 1; i <= max; i++) {
+        const page = await pdf.getPage(i);
+        if (token !== state.pdfPaintToken) return;
+        const unscaled = page.getViewport({ scale: 1 });
+        const scale = Math.min(1.2, 280 / unscaled.width);
+        const viewport = page.getViewport({ scale: scale });
+        const canvas = document.createElement("canvas");
+        canvas.width = viewport.width;
+        canvas.height = viewport.height;
+        await page.render({ canvasContext: canvas.getContext("2d"), viewport: viewport }).promise;
+        box.appendChild(canvas);
+      }
+    } catch (err) {
+      box.innerHTML = '<p class="muted">原件预览失败</p>';
+    }
+  }
+
+  function fieldOptionsForVar() {
+    const groups = [
+      { label: "识别字段", items: F.CORE_FIELDS.concat(F.OPTIONAL_FIELDS, F.KEYWORD_FIELDS) },
+      {
+        label: "关键字",
+        items: state.extraKeywords.map(function (k) {
+          return { id: k.id, label: k.label };
+        }),
+      },
+      {
+        label: "导出列",
+        items: state.columns.map(function (c) {
+          return { id: c.id, label: (c.header || "未命名列") + "（导出）" };
+        }),
+      },
+    ];
+    return groups.filter(function (g) {
+      return g.items.length;
+    });
+  }
+
+  function renderBomLibrary() {
+    const box = $("bomLibrary");
+    if (!box) return;
+    box.innerHTML = "";
+    const lib = state.bomLibrary || [];
+    if (!lib.length) {
+      const p = document.createElement("p");
+      p.className = "hint";
+      p.style.padding = "10px 12px";
+      p.style.margin = "0";
+      p.textContent = "尚未上传。拖入或选择表格会加入列表，可继续添加；点「替换」可修改某一份。";
+      box.appendChild(p);
+      return;
+    }
+    const head = document.createElement("h4");
+    head.textContent = "已上传 BOM（" + lib.length + "）";
+    box.appendChild(head);
+    const ul = document.createElement("ul");
+    lib.forEach(function (item) {
+      const li = document.createElement("li");
+      const chk = document.createElement("label");
+      chk.className = "chk";
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = item.enabled !== false;
+      input.dataset.bomEnable = item.id;
+      chk.appendChild(input);
+      const mark = document.createElement("span");
+      mark.textContent = "计算";
+      chk.appendChild(mark);
+      li.appendChild(chk);
+      const name = document.createElement("span");
+      name.className = "name";
+      name.textContent = item.name || "BOM";
+      name.title = item.name || "";
+      li.appendChild(name);
+      const meta = document.createElement("span");
+      meta.className = "meta";
+      meta.textContent = ((item.template && item.template.rows) || []).length + " 个子件";
+      li.appendChild(meta);
+      const btnRep = document.createElement("button");
+      btnRep.type = "button";
+      btnRep.className = "ghost";
+      btnRep.textContent = "替换";
+      btnRep.dataset.bomReplace = item.id;
+      li.appendChild(btnRep);
+      const btnDel = document.createElement("button");
+      btnDel.type = "button";
+      btnDel.className = "ghost";
+      btnDel.textContent = "删除";
+      btnDel.dataset.bomDelete = item.id;
+      li.appendChild(btnDel);
+      ul.appendChild(li);
+    });
+    box.appendChild(ul);
+  }
+
+  function renderVarMapTable() {
+    const box = $("varMapTable");
+    if (!box) return;
+    box.innerHTML = "";
+    if (!(state.bomLibrary || []).length) {
+      box.innerHTML = '<p class="hint" style="padding:12px">先导入 BOM 模板，将自动列出公式中的变量。</p>';
+      return;
+    }
+    if (!state.varMaps.length) {
+      box.innerHTML = '<p class="hint" style="padding:12px">模板公式中没有识别到变量。</p>';
+      return;
+    }
+    const table = document.createElement("table");
+    table.className = "var-map-table";
+    table.innerHTML = "<thead><tr><th>变量</th><th>来源</th><th>取值</th></tr></thead>";
+    const tbody = document.createElement("tbody");
+    const groups = fieldOptionsForVar();
+    state.varMaps.forEach(function (m) {
+      const tr = document.createElement("tr");
+      const tdName = document.createElement("td");
+      tdName.textContent = m.name;
+      const tdMode = document.createElement("td");
+      tdMode.className = "mode";
+      const mode = document.createElement("select");
+      mode.dataset.varName = m.name;
+      mode.dataset.varProp = "mode";
+      [["column", "识别/导出列"], ["formula", "公式"], ["const", "固定值"]].forEach(function (pair) {
+        const opt = document.createElement("option");
+        opt.value = pair[0];
+        opt.textContent = pair[1];
+        if (m.mode === pair[0]) opt.selected = true;
+        mode.appendChild(opt);
+      });
+      tdMode.appendChild(mode);
+      const tdVal = document.createElement("td");
+      tdVal.className = "value";
+      if (m.mode === "column") {
+        const sel = document.createElement("select");
+        sel.dataset.varName = m.name;
+        sel.dataset.varProp = "value";
+        const blank = document.createElement("option");
+        blank.value = "";
+        blank.textContent = "请选择列";
+        sel.appendChild(blank);
+        groups.forEach(function (g) {
+          const og = document.createElement("optgroup");
+          og.label = g.label;
+          g.items.forEach(function (item) {
+            const opt = document.createElement("option");
+            opt.value = item.id;
+            opt.textContent = item.label;
+            if (m.value === item.id) opt.selected = true;
+            og.appendChild(opt);
+          });
+          sel.appendChild(og);
+        });
+        tdVal.appendChild(sel);
+      } else {
+        const input = document.createElement("input");
+        input.type = "text";
+        input.dataset.varName = m.name;
+        input.dataset.varProp = "value";
+        input.value = m.value || "";
+        input.placeholder = m.mode === "formula" ? '=数量*2 或 {物料号}' : "例如 1 或 1200 mm";
+        tdVal.appendChild(input);
+      }
+      tr.appendChild(tdName);
+      tr.appendChild(tdMode);
+      tr.appendChild(tdVal);
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    box.appendChild(table);
+  }
+
+  function renderLookupKeySelect() {
+    const sel = $("lookupKey");
+    if (!sel) return;
+    const headers = (state.lookupTable && state.lookupTable.headers) || [];
+    const prev = state.lookupKey || (state.lookupTable && state.lookupTable.key) || "";
+    sel.innerHTML = "";
+    if (!headers.length) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = "无对照表";
+      sel.appendChild(opt);
+      sel.disabled = true;
+      return;
+    }
+    sel.disabled = false;
+    headers.forEach(function (h) {
+      if (!h) return;
+      const opt = document.createElement("option");
+      opt.value = h;
+      opt.textContent = h;
+      sel.appendChild(opt);
+    });
+    sel.value = headers.indexOf(prev) >= 0 ? prev : headers[0];
+    state.lookupKey = sel.value;
+    if (state.lookupTable) state.lookupTable.key = state.lookupKey;
+  }
+
+  function renderBomTable() {
+    const box = $("bomTable");
+    const count = $("bomCount");
+    if (!box) return;
+    box.innerHTML = "";
+    if (!(state.bomLibrary || []).some(function (item) { return item.enabled !== false; })) {
+      if (count) count.textContent = "";
+      return;
+    }
+    const headers = bomHeaderList();
+    const table = document.createElement("table");
+    const thead = document.createElement("thead");
+    const hr = document.createElement("tr");
+    headers.forEach(function (h) {
+      const th = document.createElement("th");
+      th.textContent = h;
+      hr.appendChild(th);
+    });
+    thead.appendChild(hr);
+    const tbody = document.createElement("tbody");
+    (state.bomRows || []).forEach(function (row) {
+      const tr = document.createElement("tr");
+      if (row._kind === "lookup") tr.className = "bom-lookup";
+      headers.forEach(function (h) {
+        const td = document.createElement("td");
+        const v = row[h];
+        if (h === "来源") {
+          const pill = document.createElement("span");
+          pill.className = "kind-pill" + (row._kind === "lookup" ? " lookup" : "");
+          pill.textContent = v || "";
+          td.appendChild(pill);
+        } else if (v == null || v === "") {
+          td.className = "empty";
+          td.textContent = "—";
+        } else {
+          td.textContent = String(v);
+          if (h === "计算数量" || /^\d/.test(String(v))) td.classList.add("num");
+        }
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+    table.appendChild(thead);
+    table.appendChild(tbody);
+    box.appendChild(table);
+    if (count) {
+      const nBom = (state.bomRows || []).filter(function (r) { return r._kind === "bom"; }).length;
+      const nLk = (state.bomRows || []).filter(function (r) { return r._kind === "lookup"; }).length;
+      const nTpl = B && B.enabledLibrary ? B.enabledLibrary(state.bomLibrary).length : (state.bomLibrary || []).length;
+      count.textContent =
+        "BOM " + nBom + " 行" + (nLk ? " · 对照 " + nLk + " 行" : "") +
+        " · " + nTpl + " 份模板 · 来自 " + selectedRowObjects().length + " 条勾选订单";
+    }
+  }
+
+  function renderBom() {
+    syncPrimaryTemplate();
+    syncBomMaps();
+    renderBomLibrary();
+    const tplHint = $("bomTplHint");
+    if (tplHint) {
+      const lib = state.bomLibrary || [];
+      const enabled = lib.filter(function (item) { return item.enabled !== false; });
+      const vars = B ? B.libraryVariables(lib) : [];
+      tplHint.textContent = lib.length
+        ? "列表 " + lib.length + " 份，计算 " + enabled.length + " 份 · 子件 " +
+          enabled.reduce(function (n, item) { return n + ((item.template && item.template.rows) || []).length; }, 0) +
+          " · 变量 " + (vars.join("、") || "无") + "。继续上传可追加。"
+        : "尚未导入模板。可用示例：螺丝=数量×4，灯芯按轿厢宽度分档。";
+    }
+    const lkHint = $("lookupHint");
+    if (lkHint) {
+      lkHint.textContent = state.lookupTable
+        ? "已加载「" +
+          (state.lookupTable.name || "对照表") +
+          "」· " +
+          (state.lookupTable.rows || []).length +
+          " 行 · 按「" +
+          (state.lookupKey || state.lookupTable.key || "") +
+          "」匹配订单物料号"
+        : "可选。匹配到物料号的行会追加到该订单 BOM 下方。";
+    }
+    renderLookupKeySelect();
+    renderVarMapTable();
+    computeBomRows();
+    renderBomTable();
+    renderExport();
+  }
+
+  function renderExportMapTable() {
+    const box = $("exportMapTable");
+    if (!box) return;
+    box.innerHTML = "";
+    if (!state.exportTemplate || !state.exportMaps.length) {
+      box.innerHTML = '<p class="hint" style="padding:12px">先上传导出表头，或点「按 BOM 表头生成」。</p>';
+      return;
+    }
+    const bomHeads = bomHeaderList();
+    const orderFields = F.CORE_FIELDS.concat(F.OPTIONAL_FIELDS, F.KEYWORD_FIELDS).concat(
+      state.extraKeywords.map(function (k) {
+        return { id: k.id, label: k.label };
+      })
+    );
+    const table = document.createElement("table");
+    table.className = "var-map-table";
+    table.innerHTML = "<thead><tr><th>导出列</th><th>来源</th><th>取值</th></tr></thead>";
+    const tbody = document.createElement("tbody");
+    state.exportMaps.forEach(function (m) {
+      const tr = document.createElement("tr");
+      const tdH = document.createElement("td");
+      tdH.textContent = m.header;
+      const tdMode = document.createElement("td");
+      tdMode.className = "mode";
+      const mode = document.createElement("select");
+      mode.dataset.exHeader = m.header;
+      mode.dataset.exProp = "mode";
+      [["bom", "BOM 计算列"], ["order", "识别订单列"], ["formula", "公式"], ["const", "固定值"]].forEach(function (pair) {
+        const opt = document.createElement("option");
+        opt.value = pair[0];
+        opt.textContent = pair[1];
+        if (m.mode === pair[0]) opt.selected = true;
+        mode.appendChild(opt);
+      });
+      tdMode.appendChild(mode);
+      const tdVal = document.createElement("td");
+      tdVal.className = "value";
+      if (m.mode === "bom") {
+        const sel = document.createElement("select");
+        sel.dataset.exHeader = m.header;
+        sel.dataset.exProp = "value";
+        const blank = document.createElement("option");
+        blank.value = "";
+        blank.textContent = "请选择 BOM 列";
+        sel.appendChild(blank);
+        bomHeads.forEach(function (h) {
+          const opt = document.createElement("option");
+          opt.value = h;
+          opt.textContent = h;
+          if (m.value === h) opt.selected = true;
+          sel.appendChild(opt);
+        });
+        tdVal.appendChild(sel);
+      } else if (m.mode === "order") {
+        const sel = document.createElement("select");
+        sel.dataset.exHeader = m.header;
+        sel.dataset.exProp = "value";
+        const blank = document.createElement("option");
+        blank.value = "";
+        blank.textContent = "请选择订单列";
+        sel.appendChild(blank);
+        orderFields.forEach(function (f) {
+          const opt = document.createElement("option");
+          opt.value = f.id;
+          opt.textContent = f.label;
+          if (m.value === f.id) opt.selected = true;
+          sel.appendChild(opt);
+        });
+        tdVal.appendChild(sel);
+      } else {
+        const input = document.createElement("input");
+        input.type = "text";
+        input.dataset.exHeader = m.header;
+        input.dataset.exProp = "value";
+        input.value = m.value || "";
+        input.placeholder = m.mode === "formula" ? '={计算数量}*1 或 {物料描述}' : "固定文字";
+        tdVal.appendChild(input);
+      }
+      tr.appendChild(tdH);
+      tr.appendChild(tdMode);
+      tr.appendChild(tdVal);
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    box.appendChild(table);
+  }
+
+  function renderSkipControls() {
+    const rule = skipRuleFromState();
+    const en = $("skipEnabled");
+    const col = $("skipColumn");
+    const empty = $("skipEmpty");
+    const zero = $("skipZero");
+    if (en && document.activeElement !== en) en.checked = rule.enabled;
+    if (empty && document.activeElement !== empty) empty.checked = rule.empty;
+    if (zero && document.activeElement !== zero) zero.checked = rule.zero;
+    if (!col) return;
+    const prev = rule.column;
+    col.innerHTML = "";
+    const headers = (state.exportMaps || []).map(function (m) { return m.header; });
+    const extras = bomHeaderList();
+    const seen = {};
+    headers.concat(extras).forEach(function (h) {
+      if (!h || seen[h]) return;
+      seen[h] = true;
+      const opt = document.createElement("option");
+      opt.value = h;
+      opt.textContent = h;
+      col.appendChild(opt);
+    });
+    if (!col.options.length) {
+      const opt = document.createElement("option");
+      opt.value = "计算数量";
+      opt.textContent = "计算数量";
+      col.appendChild(opt);
+    }
+    col.value = seen[prev] ? prev : (col.options[0] && col.options[0].value) || "计算数量";
+    state.skipRule.column = col.value;
+  }
+
+  function renderFinalExportTable() {
+    const box = $("finalExportTable");
+    const count = $("exportCount");
+    if (!box) return;
+    box.innerHTML = "";
+    if (!state.exportMaps.length) {
+      if (count) count.textContent = "";
+      return;
+    }
+    const rows = computeFinalExport();
+    const headers = state.exportMaps.map(function (m) { return m.header; });
+    const table = document.createElement("table");
+    const thead = document.createElement("thead");
+    const hr = document.createElement("tr");
+    headers.forEach(function (h) {
+      const th = document.createElement("th");
+      th.textContent = h;
+      hr.appendChild(th);
+    });
+    thead.appendChild(hr);
+    const tbody = document.createElement("tbody");
+    rows.forEach(function (row) {
+      const tr = document.createElement("tr");
+      if (row._kind === "lookup") tr.className = "bom-lookup";
+      headers.forEach(function (h) {
+        const td = document.createElement("td");
+        const v = row[h];
+        if (v == null || v === "") {
+          td.className = "empty";
+          td.textContent = "—";
+        } else {
+          td.textContent = String(v);
+          if (/^\d/.test(String(v))) td.classList.add("num");
+        }
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+    table.appendChild(thead);
+    table.appendChild(tbody);
+    box.appendChild(table);
+    if (count) {
+      const raw = (state.bomRows || []).length;
+      count.textContent = "将导出 " + rows.length + " 行（BOM 计算 " + raw + " 行" + (raw !== rows.length ? "，已按空/0 跳过" : "") + "）";
+    }
+  }
+
+  function renderExport() {
+    syncExportMaps();
+    const hint = $("exportTplHint");
+    if (hint) {
+      hint.textContent = state.exportTemplate && state.exportTemplate.headers && state.exportTemplate.headers.length
+        ? "已加载「" + (state.exportTemplate.name || "导出模板") + "」· " + state.exportTemplate.headers.length + " 列：" + state.exportTemplate.headers.join("、")
+        : "尚未导入表头。最终导出按 BOM 计算行输出，可先加载示例表头。";
+    }
+    renderExportMapTable();
+    renderSkipControls();
+    renderFinalExportTable();
+  }
+
+  function setExportTemplate(aoa, name) {
+    if (!B) {
+      toast("未加载 BOM 组件");
+      return;
+    }
+    const tpl = B.parseExportTemplate(aoa, name);
+    if (!tpl.headers.length) {
+      toast("模板没有表头");
+      return;
+    }
+    state.exportTemplate = tpl;
+    state.exportMaps = [];
+    syncExportMaps();
+    render();
+    toast("已加载导出表头 " + tpl.headers.length + " 列");
+  }
+
+  function setExportFromBomHeaders() {
+    if (!B || !(state.bomLibrary || []).some(function (item) { return item.enabled !== false; })) {
+      toast("请先导入并计算 BOM");
+      return;
+    }
+    const headers = bomHeaderList();
+    state.exportTemplate = { name: "BOM表头", headers: headers };
+    state.exportMaps = [];
+    syncExportMaps();
+    render();
+    toast("已按 BOM 表头生成 " + headers.length + " 列");
+  }
+
+  function setBomTemplate(aoa, name) {
+    addOrReplaceBom(aoa, name);
+  }
+
+  function addOrReplaceBom(aoa, name) {
+    if (!B) {
+      toast("未加载 BOM 组件");
+      return;
+    }
+    const tpl = B.parseTemplate(aoa, name);
+    if (!tpl.rows.length) {
+      toast("模板没有数据行");
+      return;
+    }
+    state.bomLibrary = B.normalizeLibrary(state.bomLibrary, null);
+    const replaceId = state.replacingBomId;
+    state.replacingBomId = null;
+    if (replaceId) {
+      const idx = state.bomLibrary.findIndex(function (item) {
+        return item.id === replaceId;
+      });
+      if (idx >= 0) {
+        state.bomLibrary[idx] = {
+          id: replaceId,
+          name: name || tpl.name || state.bomLibrary[idx].name,
+          enabled: state.bomLibrary[idx].enabled !== false,
+          template: tpl,
+        };
+        syncPrimaryTemplate();
+        syncBomMaps();
+        render();
+        toast("已替换「" + (state.bomLibrary[idx].name) + "」· " + tpl.rows.length + " 个子件");
+        return;
+      }
+    }
+    const item = B.makeLibraryItem(tpl, name);
+    state.bomLibrary.push(item);
+    syncPrimaryTemplate();
+    syncBomMaps();
+    render();
+    toast("已加入 BOM 列表「" + item.name + "」· " + tpl.rows.length + " 个子件 · 变量 " + ((tpl.variables || []).join("、") || "无"));
+  }
+
+  function deleteBom(id) {
+    state.bomLibrary = (state.bomLibrary || []).filter(function (item) {
+      return item.id !== id;
+    });
+    if (state.replacingBomId === id) state.replacingBomId = null;
+    syncPrimaryTemplate();
+    syncBomMaps();
+    render();
+    toast(state.bomLibrary.length ? "已删除该 BOM" : "已清空 BOM 列表");
+  }
+
+  function setLookupTable(aoa, name) {
+    if (!B) {
+      toast("未加载 BOM 组件");
+      return;
+    }
+    const look = B.parseLookup(aoa, name);
+    if (!look.rows.length) {
+      toast("对照表没有数据行");
+      return;
+    }
+    state.lookupTable = look;
+    state.lookupKey = look.key || look.headers[0] || "";
+    render();
+    toast("已加载对照表 " + look.rows.length + " 行，键「" + state.lookupKey + "」");
+  }
+
+  function bomMatrix() {
+    if (!B) return [];
+    return B.toMatrix(state.bomRows || [], bomHeaderList());
+  }
+
+  function exportBomCsv() {
+    if (!state.bomRows.length) {
+      toast("请先计算 BOM");
+      return;
+    }
+    const matrix = bomMatrix();
+    const text = "\ufeff" + matrix.map(function (r) {
+      return r.map(csvEscape).join(",");
+    }).join("\n");
+    downloadBlob(new Blob([text], { type: "text/csv;charset=utf-8" }), "schindler-bom.csv");
+    toast("已导出 BOM CSV（" + (matrix.length - 1) + " 行）");
+  }
+
+  function exportBomXlsx() {
+    if (!state.bomRows.length) {
+      toast("请先计算 BOM");
+      return;
+    }
+    if (!window.XLSX) {
+      exportBomCsv();
+      toast("未加载 Excel 组件，已改为 CSV");
+      return;
+    }
+    const matrix = bomMatrix();
+    const ws = XLSX.utils.aoa_to_sheet(matrix);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "BOM子件");
+    XLSX.writeFile(wb, "schindler-bom.xlsx");
+    toast("已导出 BOM Excel（" + (matrix.length - 1) + " 行）");
+  }
+
+  function finalExportMatrix() {
+    if (!B || !state.exportMaps.length) return [];
+    return B.exportMatrix(computeFinalExport(), state.exportMaps);
+  }
+
+  function exportFinalCsv() {
+    if (!state.bomRows.length) {
+      toast("请先计算 BOM");
+      return;
+    }
+    if (!state.exportMaps.length) {
+      toast("请先上传导出表头或按 BOM 表头生成");
+      return;
+    }
+    const matrix = finalExportMatrix();
+    const text = "\ufeff" + matrix.map(function (r) {
+      return r.map(csvEscape).join(",");
+    }).join("\n");
+    downloadBlob(new Blob([text], { type: "text/csv;charset=utf-8" }), "schindler-bom-export.csv");
+    toast("已导出 " + (matrix.length - 1) + " 行（BOM 计算结果）");
+  }
+
+  function exportFinalXlsx() {
+    if (!state.bomRows.length) {
+      toast("请先计算 BOM");
+      return;
+    }
+    if (!state.exportMaps.length) {
+      toast("请先上传导出表头或按 BOM 表头生成");
+      return;
+    }
+    if (!window.XLSX) {
+      exportFinalCsv();
+      toast("未加载 Excel 组件，已改为 CSV");
+      return;
+    }
+    const matrix = finalExportMatrix();
+    const ws = XLSX.utils.aoa_to_sheet(matrix);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "BOM导出");
+    XLSX.writeFile(wb, "schindler-bom-export.xlsx");
+    toast("已导出 Excel（" + (matrix.length - 1) + " 行，BOM 计算结果）");
+  }
+
+  function bindDropzone(dropId, inputId, onFiles) {
+    const drop = $(dropId);
+    const input = $(inputId);
+    if (!drop || !input) return;
+    drop.addEventListener("click", function () {
+      if (dropId === "bomDrop") state.replacingBomId = null;
+      input.click();
+    });
+    input.addEventListener("change", function (ev) {
+      onFiles(ev.target.files);
+      input.value = "";
+    });
+    drop.addEventListener("dragover", function (ev) {
+      ev.preventDefault();
+    });
+    drop.addEventListener("drop", function (ev) {
+      ev.preventDefault();
+      if (dropId === "bomDrop") state.replacingBomId = null;
+      onFiles(ev.dataTransfer.files);
+    });
+  }
+
+  function handleTableFiles(fileList, kind) {
+    const files = Array.from(fileList || []);
+    if (!files.length) {
+      toast("请选择表格文件");
+      return;
+    }
+    if (kind === "bom") {
+      const list = state.replacingBomId ? files.slice(0, 1) : files;
+      list.reduce(function (p, file) {
+        return p.then(function () {
+          return readTableFile(file).then(function (res) {
+            addOrReplaceBom(res.aoa, res.name);
+          });
+        });
+      }, Promise.resolve()).catch(function (err) {
+        state.replacingBomId = null;
+        toast("读取表格失败：" + (err.message || err));
+      });
+      return;
+    }
+    readTableFile(files[0])
+      .then(function (res) {
+        if (kind === "lookup") setLookupTable(res.aoa, res.name);
+        else setExportTemplate(res.aoa, res.name);
+      })
+      .catch(function (err) {
+        toast("读取表格失败：" + (err.message || err));
+      });
+  }
+
+  function loadSampleCsv(url, fallback, name, kind) {
+    fetch(url)
+      .then(function (res) {
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        return res.text();
+      })
+      .then(function (text) {
+        const got = readTableText(text, name);
+        if (kind === "bom") setBomTemplate(got.aoa, name);
+        else if (kind === "lookup") setLookupTable(got.aoa, name);
+        else setExportTemplate(got.aoa, name);
+      })
+      .catch(function () {
+        if (kind === "bom") setBomTemplate(fallback, name);
+        else if (kind === "lookup") setLookupTable(fallback, name);
+        else setExportTemplate(fallback, name);
+      });
   }
 
   function render() {
@@ -590,64 +1889,7 @@
     renderOutputTable();
     renderDocs();
     renderWarnings();
-    syncFileNameInput();
-    renderFormulaBar();
-    savePrefs();
-  }
-
-  function syncFileNameInput() {
-    const el = $("exportFileName");
-    if (el && document.activeElement !== el) el.value = state.fileName || "";
-  }
-
-  function renderFormulaBar() {
-    const bar = $("formulaBar");
-    if (!bar || !window.PoFormula || !PoFormula.HELP) return;
-    const letters = state.columns
-      .map(function (c, i) {
-        const letter = F.colLetter(i);
-        return '<button type="button" class="chip-fn" data-insert="' + letter + '" title="' + escapeHtml(c.header || letter) + '">' + letter + "</button>";
-      })
-      .join("");
-    const fns = PoFormula.HELP.map(function (h) {
-      return (
-        '<button type="button" class="chip-fn" data-snippet="' +
-        escapeHtml(h.snippet) +
-        '" title="' +
-        escapeHtml(h.hint) +
-        '">' +
-        escapeHtml(h.id) +
-        "</button>"
-      );
-    }).join("");
-    bar.innerHTML = (letters ? '<span class="meta">插入列</span>' + letters : "") + '<span class="meta">插入函数</span>' + fns;
-    bar.querySelectorAll("[data-insert]").forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        insertFormulaText(btn.dataset.insert);
-      });
-    });
-    bar.querySelectorAll("[data-snippet]").forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        insertFormulaText(btn.dataset.snippet);
-      });
-    });
-  }
-
-  function insertFormulaText(text) {
-    const el = $("colFormatFormula");
-    if (!el || $("colFormatBar").hidden) {
-      toast("请先点击输出表的列头，再插入公式");
-      return;
-    }
-    const start = el.selectionStart == null ? el.value.length : el.selectionStart;
-    const end = el.selectionEnd == null ? el.value.length : el.selectionEnd;
-    el.value = el.value.slice(0, start) + text + el.value.slice(end);
-    el.selectionStart = el.selectionEnd = start + text.length;
-    const col = editingColumn();
-    if (col) col.formula = el.value;
-    el.focus();
-    renderOutputTable();
-    renderSchemeList();
+    renderBom();
     savePrefs();
   }
 
@@ -662,8 +1904,13 @@
       $("schemeName").focus();
       return;
     }
-    const snap = currentSchemeSnap(name);
-    snap.name = name;
+    const snap = F.captureScheme(
+      name,
+      Array.from(state.selectedFields),
+      state.extraKeywords,
+      state.columns,
+      bomExtras()
+    );
     const idx = state.schemes.findIndex(function (s) {
       return s.name === name;
     });
@@ -718,9 +1965,8 @@
       };
     });
     state.columns = F.syncOutputColumns(state.columns, Array.from(state.selectedFields), state.extraKeywords);
-    if (snap.fileName) state.fileName = snap.fileName;
-    state.activeSchemeName = snap.name;
-    $("schemeName").value = "";
+    applyBomExtras(snap);
+    $("schemeName").value = snap.name;
     closeColFormat();
     render();
     toast("已切换到方案「" + snap.name + "」");
@@ -858,11 +2104,10 @@
     URL.revokeObjectURL(a.href);
   }
 
-  async function pdfToWords(file) {
+  async function pdfToWordsFromBuffer(buf) {
     if (!pdfjsLib) throw new Error("未加载 PDF 组件");
-    const buf = await file.arrayBuffer();
     const pdf = await pdfjsLib.getDocument({
-      data: buf,
+      data: buf.slice ? buf.slice(0) : buf,
       cMapUrl: PDFJS_BASE + "cmaps/",
       cMapPacked: true,
       standardFontDataUrl: PDFJS_BASE + "standard_fonts/",
@@ -899,11 +2144,14 @@
       return;
     }
     const docs = [];
+    const buffers = {};
     for (let i = 0; i < files.length; i++) {
-      const pages = await pdfToWords(files[i]);
+      const buf = await files[i].arrayBuffer();
+      buffers[files[i].name] = buf;
+      const pages = await pdfToWordsFromBuffer(buf);
       docs.push(window.SchindlerPoParser.parseDocument(files[i].name, pages));
     }
-    setDocs(docs, "upload");
+    setDocs(docs, "upload", buffers);
     render();
     notifyWarnings("已识别 " + docs.length + " 份，共 " + state.rows.length + " 行");
   }
@@ -951,14 +2199,108 @@
       if (t.dataset && t.dataset.rowId) {
         if (t.checked) state.selectedRows.add(t.dataset.rowId);
         else state.selectedRows.delete(t.dataset.rowId);
-        $("rowCount").textContent =
-          "已选 " + state.selectedRows.size + " / " + state.rows.length + " 行 · " + state.docs.length + " 张 PO";
+        updateRowCount();
         renderOutputTable();
+        renderBom();
+        savePrefs();
+        return;
+      }
+      if (t.id === "rowFilterField") {
+        state.rowFilterField = t.value;
+        renderResultTable();
+        return;
+      }
+      if (t.id === "lookupKey") {
+        state.lookupKey = t.value;
+        if (state.lookupTable) state.lookupTable.key = t.value;
+        renderBom();
+        savePrefs();
+        return;
+      }
+      if (t.dataset && t.dataset.bomEnable) {
+        const item = (state.bomLibrary || []).find(function (x) {
+          return x.id === t.dataset.bomEnable;
+        });
+        if (!item) return;
+        item.enabled = t.checked;
+        syncPrimaryTemplate();
+        syncBomMaps();
+        computeBomRows();
+        renderBom();
+        savePrefs();
+        return;
+      }
+      if (t.dataset && t.dataset.varName) {
+        const m = state.varMaps.find(function (x) {
+          return x.name === t.dataset.varName;
+        });
+        if (!m) return;
+        const prop = t.dataset.varProp;
+        m[prop] = t.value;
+        if (prop === "mode") {
+          m.value = "";
+          renderVarMapTable();
+        }
+        computeBomRows();
+        renderBomTable();
+        renderExport();
+        savePrefs();
+        return;
+      }
+      if (t.dataset && t.dataset.exHeader) {
+        const m = state.exportMaps.find(function (x) {
+          return x.header === t.dataset.exHeader;
+        });
+        if (!m) return;
+        const prop = t.dataset.exProp;
+        m[prop] = t.value;
+        if (prop === "mode") {
+          m.value = "";
+          renderExportMapTable();
+        }
+        renderFinalExportTable();
+        savePrefs();
+        return;
+      }
+      if (t.id === "skipEnabled" || t.id === "skipEmpty" || t.id === "skipZero" || t.id === "skipColumn") {
+        state.skipRule = state.skipRule || { enabled: false, column: "计算数量", empty: true, zero: true };
+        if (t.id === "skipEnabled") state.skipRule.enabled = t.checked;
+        if (t.id === "skipEmpty") state.skipRule.empty = t.checked;
+        if (t.id === "skipZero") state.skipRule.zero = t.checked;
+        if (t.id === "skipColumn") state.skipRule.column = t.value;
+        renderFinalExportTable();
         savePrefs();
       }
     });
     document.addEventListener("input", function (ev) {
       const t = ev.target;
+      if (t.id === "rowFilter") {
+        state.rowFilter = t.value;
+        renderResultTable();
+        return;
+      }
+      if (t.dataset && t.dataset.varName && t.dataset.varProp === "value") {
+        const m = state.varMaps.find(function (x) {
+          return x.name === t.dataset.varName;
+        });
+        if (!m) return;
+        m.value = t.value;
+        computeBomRows();
+        renderBomTable();
+        renderExport();
+        savePrefs();
+        return;
+      }
+      if (t.dataset && t.dataset.exHeader && t.dataset.exProp === "value") {
+        const m = state.exportMaps.find(function (x) {
+          return x.header === t.dataset.exHeader;
+        });
+        if (!m) return;
+        m.value = t.value;
+        renderFinalExportTable();
+        savePrefs();
+        return;
+      }
       const col = editingColumn();
       if (!col) return;
       if (t.id === "colFormatHeader") {
@@ -981,6 +2323,24 @@
     });
     document.addEventListener("click", function (ev) {
       const t = ev.target;
+      const toggle = t.closest && t.closest(".panel-toggle");
+      if (toggle) {
+        const panel = toggle.closest("section.panel");
+        if (panel && panel.getAttribute("data-panel")) {
+          togglePanel(panel.getAttribute("data-panel"));
+        }
+        return;
+      }
+      if (t.dataset && t.dataset.bomReplace) {
+        state.replacingBomId = t.dataset.bomReplace;
+        const input = $("bomFile");
+        if (input) input.click();
+        return;
+      }
+      if (t.dataset && t.dataset.bomDelete) {
+        deleteBom(t.dataset.bomDelete);
+        return;
+      }
       if (t.dataset && t.dataset.removeKw != null) {
         const i = Number(t.dataset.removeKw);
         const kw = state.extraKeywords[i];
@@ -1090,6 +2450,18 @@
       state.selectedRows = new Set();
       render();
     });
+    $("btnSelVisible").addEventListener("click", function () {
+      visibleRows().forEach(function (r) {
+        state.selectedRows.add(r.id);
+      });
+      render();
+    });
+    $("btnUnselVisible").addEventListener("click", function () {
+      visibleRows().forEach(function (r) {
+        state.selectedRows.delete(r.id);
+      });
+      render();
+    });
     $("btnAddCol").addEventListener("click", function () {
       const col = {
         id: "col-extra-" + Date.now(),
@@ -1150,31 +2522,61 @@
     });
     $("btnXlsx").addEventListener("click", exportXlsx);
     $("btnCsv").addEventListener("click", exportCsv);
-    $("btnJson").addEventListener("click", exportJson);
-    const tplDrop = $("tplDrop");
-    const tplFile = $("tplFile");
-    if (tplDrop && tplFile) {
-      tplDrop.addEventListener("click", function () {
-        tplFile.click();
-      });
-      tplDrop.addEventListener("dragover", function (ev) {
-        ev.preventDefault();
-      });
-      tplDrop.addEventListener("drop", function (ev) {
-        ev.preventDefault();
-        const file = ev.dataTransfer.files && ev.dataTransfer.files[0];
-        if (file) readTemplateFile(file).then(applyTemplate).catch(function (err) {
-          toast(err.message || String(err));
-        });
-      });
-      tplFile.addEventListener("change", function (ev) {
-        const file = ev.target.files && ev.target.files[0];
-        if (file) readTemplateFile(file).then(applyTemplate).catch(function (err) {
-          toast(err.message || String(err));
-        });
-        ev.target.value = "";
-      });
-    }
+    $("btnComputeBom").addEventListener("click", function () {
+      const enabled = (state.bomLibrary || []).filter(function (item) { return item.enabled !== false; });
+      if (!enabled.length) {
+        toast("请先导入 BOM 模板");
+        return;
+      }
+      computeBomRows();
+      renderBomTable();
+      renderExport();
+      toast(state.bomRows.length ? "已按勾选行计算 BOM（" + enabled.length + " 份模板）" : "勾选行后没有算出子件");
+    });
+    $("btnBomXlsx").addEventListener("click", exportBomXlsx);
+    $("btnBomCsv").addEventListener("click", exportBomCsv);
+    $("btnClearBom").addEventListener("click", function () {
+      state.bomLibrary = [];
+      state.bomTemplate = null;
+      state.replacingBomId = null;
+      state.varMaps = [];
+      state.bomRows = [];
+      render();
+      toast("已清空 BOM 列表");
+    });
+    $("btnClearLookup").addEventListener("click", function () {
+      state.lookupTable = null;
+      state.lookupKey = "";
+      render();
+      toast("已清除料号对照表");
+    });
+    $("btnBomSample").addEventListener("click", function () {
+      loadSampleCsv("samples/bom-template.csv", SAMPLE_BOM_AOA, "bom-template.csv", "bom");
+    });
+    $("btnLookupSample").addEventListener("click", function () {
+      loadSampleCsv("samples/material-lookup.csv", SAMPLE_LOOKUP_AOA, "material-lookup.csv", "lookup");
+    });
+    bindDropzone("bomDrop", "bomFile", function (files) {
+      handleTableFiles(files, "bom");
+    });
+    bindDropzone("lookupDrop", "lookupFile", function (files) {
+      handleTableFiles(files, "lookup");
+    });
+    bindDropzone("exportDrop", "exportFile", function (files) {
+      handleTableFiles(files, "export");
+    });
+    $("btnExportSample").addEventListener("click", function () {
+      loadSampleCsv("samples/export-template.csv", SAMPLE_EXPORT_AOA, "export-template.csv", "export");
+    });
+    $("btnExportFromBom").addEventListener("click", setExportFromBomHeaders);
+    $("btnClearExportTpl").addEventListener("click", function () {
+      state.exportTemplate = null;
+      state.exportMaps = [];
+      render();
+      toast("已清除导出模板");
+    });
+    $("btnFinalXlsx").addEventListener("click", exportFinalXlsx);
+    $("btnFinalCsv").addEventListener("click", exportFinalCsv);
     $("btnDemo").addEventListener("click", function () {
       if (!window.DEMO_DATA) {
         toast("没有样张数据");
@@ -1205,7 +2607,15 @@
       notifyWarnings("已加载需核对样张，共 " + state.rows.length + " 行");
     });
     $("btnToggleDocs").addEventListener("click", function () {
-      $("docsPanel").hidden = !$("docsPanel").hidden;
+      const panel = $("docsPanel");
+      if (panel) panel.hidden = false;
+      togglePanel("docs");
+    });
+    $("btnFoldAll").addEventListener("click", function () {
+      setAllPanelsCollapsed(true);
+    });
+    $("btnExpandAll").addEventListener("click", function () {
+      setAllPanelsCollapsed(false);
     });
     const drop = $("dropzone");
     drop.addEventListener("click", function () {
@@ -1229,6 +2639,7 @@
 
   loadPrefs();
   bind();
+  applyPanelCollapsed();
   if (window.DEMO_DATA) {
     setDocs(window.DEMO_DATA.documents, "demo");
     render();

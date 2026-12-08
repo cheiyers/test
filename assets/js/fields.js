@@ -253,9 +253,9 @@
     };
   }
 
-  function captureScheme(name, selectedIds, extraKeywords, columns, fileName) {
+  function captureScheme(name, selectedIds, extraKeywords, columns, extras) {
     const norm = normalizeKeywordsAndSelection(extraKeywords, selectedIds);
-    return {
+    const snap = {
       name: String(name || "").trim(),
       fileName: String(fileName || "").trim(),
       selectedFields: norm.selectedFields,
@@ -269,11 +269,21 @@
         };
       }),
     };
+    extras = extras || {};
+    if (extras.bomTemplate) snap.bomTemplate = extras.bomTemplate;
+    if (extras.varMaps) snap.varMaps = extras.varMaps;
+    if (extras.lookupTable) snap.lookupTable = extras.lookupTable;
+    if (extras.lookupKey) snap.lookupKey = extras.lookupKey;
+    if (extras.exportTemplate) snap.exportTemplate = extras.exportTemplate;
+    if (extras.exportMaps) snap.exportMaps = extras.exportMaps;
+    if (extras.skipRule) snap.skipRule = extras.skipRule;
+    if (extras.bomLibrary) snap.bomLibrary = extras.bomLibrary;
+    return snap;
   }
 
   function cloneScheme(scheme) {
     if (!scheme) return null;
-    return captureScheme(scheme.name, scheme.selectedFields, scheme.extraKeywords, scheme.columns, scheme.fileName);
+    return JSON.parse(JSON.stringify(scheme));
   }
 
   function reorderColumns(columns, draggedId, beforeId) {
