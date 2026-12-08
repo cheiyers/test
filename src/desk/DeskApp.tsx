@@ -17,6 +17,7 @@ import {
   saveShots,
 } from "./api";
 import { AuthScreen } from "./AuthScreen";
+import { GraphModuleRail } from "./GraphModuleRail";
 import { ModuleWorkspace, ModuleId } from "./ModuleWorkspace";
 import { SetupModal } from "./SetupModal";
 import { TiltMockup } from "./TiltMockup";
@@ -508,49 +509,21 @@ export default function DeskApp({ onBackHome }: DeskProps) {
             </span>
           </div>
 
-          <section className="pipeline" aria-label="模块流水线">
-            <svg className="pipeline-trail" viewBox="0 0 1200 180" preserveAspectRatio="none" aria-hidden="true">
-              <path
-                className="trail-path"
-                d="M40 120 C 160 40, 280 160, 400 90 S 640 30, 760 110 S 980 170, 1160 70"
-              />
-            </svg>
-            <div className="module-row">
-              {MODULES.map((mod) => {
-                const isActive = active === mod.id;
-                const done = Boolean(shot?.done?.[mod.id]);
-                const modCap = caps.modules?.[mod.id];
-                const ready = Boolean(modCap?.ready);
-                return (
-                  <button
-                    key={mod.id}
-                    type="button"
-                    className={`module-card ${isActive ? "active" : ""} ${done ? "done" : ""}`}
-                    onClick={() => {
-                      setActive(mod.id);
-                      setError("");
-                      if (mod.id === "analyze" || mod.id === "plan" || mod.id === "prompt") setDraft(shot.idea);
-                      if (mod.id === "assets") setDraft(shot.assetPrompt || shot.idea);
-                      if (mod.id === "generate") setDraft(shot.videoPrompt || shot.promptText || shot.idea);
-                    }}
-                  >
-                    <div className="module-icon" data-mod={mod.id} />
-                    <div className="module-en">{mod.en}</div>
-                    <div className="module-zh">{mod.zh}</div>
-                    <div className="module-desc">{mod.desc}</div>
-                    <div className="module-tags">
-                      {isActive ? <span className="tag">使用中</span> : null}
-                      {done ? <span className="tag ok">已完成</span> : null}
-                      <span className="tag">
-                        {providerLabel(modCap?.provider || setup.moduleBindings?.[mod.id]?.provider)}
-                      </span>
-                      {!ready ? <span className="tag warn">待连接</span> : null}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
+          <GraphModuleRail
+            modules={MODULES}
+            active={active}
+            done={shot?.done || {}}
+            providerLabel={providerLabel}
+            getProvider={(id) => caps.modules?.[id]?.provider || setup.moduleBindings?.[id]?.provider}
+            isReady={(id) => Boolean(caps.modules?.[id]?.ready)}
+            onSelect={(id) => {
+              setActive(id);
+              setError("");
+              if (id === "analyze" || id === "plan" || id === "prompt") setDraft(shot.idea);
+              if (id === "assets") setDraft(shot.assetPrompt || shot.idea);
+              if (id === "generate") setDraft(shot.videoPrompt || shot.promptText || shot.idea);
+            }}
+          />
 
           <section className="work-area">
             <div className="work-main">
