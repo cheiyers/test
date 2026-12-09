@@ -179,4 +179,25 @@ assert.strictEqual(twoPo.aoa[20][0], 4802183539);
 assert.strictEqual(twoPo.aoa[21][19], "=M22-T21");
 assert.strictEqual(twoPo.aoa[20][12], 5);
 
+const mapped = F.fillOrder(tpl, [{ doc, item: shaftItem }], {
+  mapping: {
+    columns: { F: "k:井道总高", M: "p:qty" },
+    kits: { KM51872511V000: true, KM51872514V000: false },
+    accessories: { GKGGC2298C: false },
+  },
+  getValue: function (row, src) {
+    if (src === "k:井道总高") return "60200";
+    if (src === "p:qty") return row.item.qty;
+    return "";
+  },
+});
+assert.strictEqual(mapped.rowCount, 19);
+assert.strictEqual(mapped.aoa[1][5], 60200);
+assert.strictEqual(mapped.aoa[1][12], 4);
+
+const skipped = F.fillOrder(tpl, [{ doc, item: shaftItem }], {
+  mapping: { kits: { KM51872511V000: false } },
+});
+assert.strictEqual(skipped.rowCount, 0);
+
 console.log("test_bom_order_fill.js ok");
