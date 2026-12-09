@@ -221,4 +221,35 @@ const skipped = F.fillOrder(tpl, [{ doc, item: shaftItem }], {
 });
 assert.strictEqual(skipped.rowCount, 0);
 
+assert.deepStrictEqual(F.asExcelCell("=M3-T2"), { t: "n", f: "M3-T2" });
+assert.deepStrictEqual(F.asExcelCell("=U2*T2"), { t: "n", f: "U2*T2" });
+assert.strictEqual(F.asExcelCell(4), 4);
+
+const bothKits = F.fillOrder(
+  tpl,
+  [
+    { doc, item: shaftItem },
+    { doc, item: carItem },
+  ],
+  {
+    mapping: {
+      materialColumns: {
+        KM51872511V000: { I: "k:井道深度", M: "p:qty" },
+        KM51872514V000: { I: "k:轿厢深度", M: "p:qty" },
+      },
+    },
+    getValue: function (row, src) {
+      if (src === "k:井道深度") return 2000;
+      if (src === "k:轿厢深度") return 1400;
+      if (src === "p:qty") return row.item.qty;
+      return "";
+    },
+  }
+);
+assert.strictEqual(bothKits.aoa[1][8], 2000, "shaft kit maps hoistway depth");
+assert.strictEqual(bothKits.aoa[1][19], "=1");
+assert.ok(String(bothKits.aoa[1][19]).charAt(0) === "=", "qty stays a formula");
+assert.strictEqual(bothKits.aoa[20][8], 1400, "car-top kit maps car depth");
+assert.strictEqual(bothKits.aoa[20][19], "=1");
+
 console.log("test_bom_order_fill.js ok");

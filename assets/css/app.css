@@ -356,6 +356,12 @@ td.changed { background: #fff6d9; }
 #jutongMaps h3 { margin: 0 0 6px; font-size: 13px; color: var(--navy); }
 #jutongMatchSource { margin: 0 0 8px; max-width: 280px; }
 #jutongColTable select { min-width: 180px; }
+#jutongColTable tr.jutong-mat-head td {
+  background: #eef3ea;
+  font-weight: 600;
+  color: var(--navy);
+  padding-top: 10px;
+}
 @media (max-width: 1100px) {
   .colproc, .step-grid { grid-template-columns: 1fr; }
   #jutongMaps { grid-template-columns: 1fr; }

@@ -43,12 +43,19 @@
     { word: "日期", code: "DA" },
   ];
 
-  var FILLABLE_LETTERS = ["A", "B", "C", "E", "F", "G", "H", "I", "J", "K", "L", "M", "W", "X", "Y"];
+  var SHARED_LETTERS = ["A", "B", "C", "E", "W", "X", "Y"];
+  var KIT_SPEC_LETTERS = ["F", "G", "H", "I", "J", "K", "L", "M"];
+  var FILLABLE_LETTERS = SHARED_LETTERS.concat(KIT_SPEC_LETTERS);
   var NUMERIC_LETTERS = { F: 1, G: 1, H: 1, I: 1, J: 1, M: 1, T: 1, W: 1, X: 1 };
   var DEFAULT_COL_SOURCES = {
     A: "p:po",
     B: "p:salesOrderRef",
     C: "p:date",
+    W: "p:price",
+    X: "p:amount",
+    Y: "p:arrDate",
+  };
+  var SHAFT_SPEC_SOURCES = {
     F: "k:井道总高",
     G: "k:额定载重",
     H: "k:底坑深度",
@@ -57,9 +64,13 @@
     K: "k:是否贯通",
     L: "k:电梯产品平台",
     M: "p:qty",
-    W: "p:price",
-    X: "p:amount",
-    Y: "p:arrDate",
+  };
+  var CAR_SPEC_SOURCES = {
+    G: "k:额定载重",
+    I: "k:轿厢深度",
+    J: "k:轿厢宽度",
+    K: "k:是否贯通",
+    M: "p:qty",
   };
 
   var DEFAULT_ORDER_HEADER = [
@@ -436,12 +447,31 @@
     return map;
   }
 
-  function mappingHas(mapping, letter) {
-    return !!(mapping && mapping.columns && mapping.columns[letter]);
+  function isCarKit(kit) {
+    var name = kit && kit.rows && kit.rows[0] ? String(kit.rows[0].cells[COL.P] || "") : "";
+    var mat = kit && kit.customerMat ? kit.customerMat : kit;
+    return /51872514/.test(String(mat || "")) || /轿顶/.test(name);
   }
 
-  function mappedValue(item, doc, mapping, letter, getValue, asNumber) {
-    var src = mapping && mapping.columns ? mapping.columns[letter] : "";
+  function defaultSpecSources(kit) {
+    return isCarKit(kit) ? Object.assign({}, CAR_SPEC_SOURCES) : Object.assign({}, SHAFT_SPEC_SOURCES);
+  }
+
+  function sourceForLetter(mapping, letter, material) {
+    if (!mapping) return "";
+    if (material && mapping.materialColumns && mapping.materialColumns[material] && mapping.materialColumns[material][letter]) {
+      return mapping.materialColumns[material][letter];
+    }
+    if (mapping.columns && mapping.columns[letter]) return mapping.columns[letter];
+    return "";
+  }
+
+  function mappingHas(mapping, letter, material) {
+    return !!sourceForLetter(mapping, letter, material);
+  }
+
+  function mappedValue(item, doc, mapping, letter, getValue, asNumber, material) {
+    var src = sourceForLetter(mapping, letter, material);
     if (!src || typeof getValue !== "function") return "";
     var v = getValue({ doc: doc, item: item, kind: "parent" }, src);
     if (v == null || v === "") return "";
@@ -454,10 +484,11 @@
     var h = (doc && doc.header) || {};
     var mapping = opts.mapping;
     var getValue = opts.getValue;
+    var material = opts.material || "";
     function put(letter, fallback) {
       var idx = COL[letter];
-      if (mappingHas(mapping, letter) && typeof getValue === "function") {
-        dest[idx] = mappedValue(item, doc, mapping, letter, getValue, !!NUMERIC_LETTERS[letter]);
+      if (mappingHas(mapping, letter, material) && typeof getValue === "function") {
+        dest[idx] = mappedValue(item, doc, mapping, letter, getValue, !!NUMERIC_LETTERS[letter], material);
         return;
       }
       dest[idx] = fallback;
@@ -484,15 +515,22 @@
     var tpl = template && template.kits ? template : parseTemplate(template || { bomRows: [] });
     var src = raw && typeof raw === "object" ? raw : {};
     var columns = {};
-    if (src.columns && Object.keys(src.columns).length) {
-      Object.keys(src.columns).forEach(function (letter) {
-        columns[letter] = String(src.columns[letter] || "");
+    SHARED_LETTERS.forEach(function (letter) {
+      if (src.columns && src.columns[letter] != null) columns[letter] = String(src.columns[letter] || "");
+      else columns[letter] = DEFAULT_COL_SOURCES[letter] || "";
+    });
+    var materialColumns = {};
+    (tpl.kits || []).forEach(function (kit) {
+      var defs = defaultSpecSources(kit);
+      var fromMat = (src.materialColumns && src.materialColumns[kit.customerMat]) || {};
+      var cols = {};
+      KIT_SPEC_LETTERS.forEach(function (letter) {
+        if (fromMat[letter] != null) cols[letter] = String(fromMat[letter] || "");
+        else if (src.columns && src.columns[letter] != null && !isCarKit(kit)) cols[letter] = String(src.columns[letter] || "");
+        else cols[letter] = defs[letter] || "";
       });
-    } else {
-      FILLABLE_LETTERS.forEach(function (letter) {
-        columns[letter] = DEFAULT_COL_SOURCES[letter] || "";
-      });
-    }
+      materialColumns[kit.customerMat] = cols;
+    });
     var kits = {};
     (tpl.kits || []).forEach(function (kit) {
       var on = true;
@@ -516,6 +554,7 @@
       matchSource: src.matchSource || "p:material",
       productSource: src.productSource || "p:description",
       columns: columns,
+      materialColumns: materialColumns,
       kits: kits,
       accessories: accessories,
       accessoryRows: accessoryRows,
@@ -548,12 +587,12 @@
     options = options || {};
     var destStart = outRows.length + 2;
     var rowDelta = destStart - kit.rows[0].srcRow;
-    var kind = /51872514/.test(kit.customerMat) ? "car" : "shaft";
+    var kind = isCarKit(kit) ? "car" : "shaft";
     var specs = specsFromItem(item, template.keywords, kind);
     kit.rows.forEach(function (src, idx) {
       var destRow = destStart + idx;
       var cells = src.cells.slice();
-      cells[COL.T] = shiftFormula(cells[COL.T], rowDelta);
+      if (isFormula(cells[COL.T])) cells[COL.T] = shiftFormula(cells[COL.T], rowDelta);
       cells[COL.D] = shiftFormula(cells[COL.D], rowDelta) || "=MONTH(C" + destRow + ")";
       var v = cells[COL.V];
       cells[COL.V] = isFormula(v) ? shiftFormula(v, rowDelta) : "=U" + destRow + "*T" + destRow;
@@ -565,6 +604,7 @@
         recogAmount: idx === 0 ? firstPrice.amount : null,
         mapping: options.mapping,
         getValue: options.getValue,
+        material: kit.customerMat,
       });
       while (cells.length < 25) cells.push(null);
       cells[COL.W] = idx === 0 ? firstPrice.price : null;
@@ -577,13 +617,18 @@
     options = options || {};
     var destRow = outRows.length + 2;
     var cells = acc.cells.slice();
-    var qty = firstNumber(item.qty);
-    if (mappingHas(options.mapping, "T")) {
-      qty = mappedValue(item, doc, options.mapping, "T", options.getValue, true);
+    if (isFormula(cells[COL.T])) {
+      cells[COL.T] = shiftFormula(cells[COL.T], destRow - acc.srcRow);
+    } else {
+      var qty = firstNumber(item.qty);
+      cells[COL.T] = qty === "" ? item.qty : qty;
     }
-    cells[COL.T] = qty === "" ? item.qty : qty;
-    cells[COL.D] = "=MONTH(C" + destRow + ")";
-    if (cells[COL.U] != null && cells[COL.U] !== "") {
+    cells[COL.D] = isFormula(cells[COL.D])
+      ? shiftFormula(cells[COL.D], destRow - acc.srcRow)
+      : "=MONTH(C" + destRow + ")";
+    if (isFormula(cells[COL.V])) {
+      cells[COL.V] = shiftFormula(cells[COL.V], destRow - acc.srcRow);
+    } else if (cells[COL.U] != null && cells[COL.U] !== "") {
       cells[COL.V] = "=U" + destRow + "*T" + destRow;
     }
     var specs = specsFromItem(item, template.keywords, "acc");
@@ -595,6 +640,7 @@
       recogAmount: item.amount,
       mapping: options.mapping,
       getValue: options.getValue,
+      material: acc.customerMat,
     });
     cells[COL.W] = item.price != null ? firstNumber(item.price) : item.price;
     cells[COL.X] = item.amount != null ? firstNumber(item.amount) : item.amount;
@@ -729,9 +775,37 @@
     };
   }
 
+  function asExcelCell(v) {
+    if (v == null || v === "") return null;
+    if (typeof v === "object" && !(v instanceof Date) && v.f) {
+      return { t: "n", f: String(v.f).replace(/^=/, "") };
+    }
+    if (typeof v === "string" && v.charAt(0) === "=") return { t: "n", f: v.slice(1) };
+    return v;
+  }
+
   function writeSheet(wb, name, aoa) {
     var XLSX = global.XLSX;
-    var ws = XLSX.utils.aoa_to_sheet(aoa);
+    var rows = (aoa || []).map(function (row) {
+      return (row || []).map(asExcelCell);
+    });
+    var ws = XLSX.utils.aoa_to_sheet(rows);
+    var ref = ws["!ref"];
+    if (ref) {
+      var range = XLSX.utils.decode_range(ref);
+      for (var r = range.s.r; r <= range.e.r; r++) {
+        for (var c = range.s.c; c <= range.e.c; c++) {
+          var addr = XLSX.utils.encode_cell({ r: r, c: c });
+          var cell = ws[addr];
+          if (cell && cell.t === "s" && typeof cell.v === "string" && cell.v.charAt(0) === "=") {
+            cell.f = cell.v.slice(1);
+            cell.t = "n";
+            delete cell.v;
+            delete cell.w;
+          }
+        }
+      }
+    }
     wb.Sheets[name] = ws;
     if (wb.SheetNames.indexOf(name) < 0) wb.SheetNames.push(name);
   }
@@ -789,7 +863,10 @@
     familyCode: familyCode,
     productScore: productScore,
     FILLABLE_LETTERS: FILLABLE_LETTERS,
+    SHARED_LETTERS: SHARED_LETTERS,
+    KIT_SPEC_LETTERS: KIT_SPEC_LETTERS,
     DEFAULT_COL_SOURCES: DEFAULT_COL_SOURCES,
+    asExcelCell: asExcelCell,
     materialsMatch: materialsMatch,
     shiftFormula: shiftFormula,
     recognizeAoa: recognizeAoa,

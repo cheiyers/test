@@ -1906,7 +1906,7 @@
     const prodSel = $("#jutongProductSource");
     if (prodSel) prodSel.innerHTML = sourceSelectHtml(mapping.productSource || "p:description");
     renderJutongPresetList();
-    colBody.innerHTML = BomOrderFill.FILLABLE_LETTERS.map((letter) => {
+    const sharedRows = BomOrderFill.SHARED_LETTERS.map((letter) => {
       const idx = letter.charCodeAt(0) - 65;
       const title = headers[idx] || letter;
       return `<tr>
@@ -1915,6 +1915,28 @@
         <td><select data-jutong-col="${letter}">${sourceSelectHtml(mapping.columns[letter] || "")}</select></td>
       </tr>`;
     }).join("");
+    const kitMaps = (tpl.kits || [])
+      .map((kit) => {
+        const name = (kit.rows[0] && kit.rows[0].cells[15]) || kit.customerMat;
+        const cols = (mapping.materialColumns && mapping.materialColumns[kit.customerMat]) || {};
+        const rows = BomOrderFill.KIT_SPEC_LETTERS.map((letter) => {
+          const idx = letter.charCodeAt(0) - 65;
+          const title = headers[idx] || letter;
+          return `<tr>
+            <td class="mono">${letter}</td>
+            <td>${escapeHtml(title)}</td>
+            <td><select data-jutong-mat-col="${escapeHtml(kit.customerMat)}" data-letter="${letter}">${sourceSelectHtml(
+            cols[letter] || ""
+          )}</select></td>
+          </tr>`;
+        }).join("");
+        return `<tr class="jutong-mat-head"><td colspan="3">公式物料 ${escapeHtml(kit.customerMat)} · ${escapeHtml(
+          String(name)
+        )}（数量 T 用 BOM 公式，本表只填前面的判断列）</td></tr>${rows}`;
+      })
+      .join("");
+    colBody.innerHTML =
+      `<tr class="jutong-mat-head"><td colspan="3">各订单共用列</td></tr>${sharedRows}${kitMaps}`;
     const kitHtml = (tpl.kits || [])
       .map((kit) => {
         const on = mapping.kits[kit.customerMat] !== false;
@@ -1967,6 +1989,13 @@
     if (prodSel) mapping.productSource = prodSel.value || "p:description";
     document.querySelectorAll("[data-jutong-col]").forEach((el) => {
       mapping.columns[el.dataset.jutongCol] = el.value || "";
+    });
+    document.querySelectorAll("[data-jutong-mat-col]").forEach((el) => {
+      const mat = el.getAttribute("data-jutong-mat-col");
+      const letter = el.dataset.letter;
+      if (!mat || !letter) return;
+      if (!mapping.materialColumns[mat]) mapping.materialColumns[mat] = {};
+      mapping.materialColumns[mat][letter] = el.value || "";
     });
     document.querySelectorAll("[data-jutong-kit]").forEach((el) => {
       mapping.kits[el.dataset.jutongKit] = el.checked;
@@ -2273,6 +2302,7 @@
           (e.target.id === "jutongMatchSource" ||
             e.target.id === "jutongProductSource" ||
             e.target.getAttribute("data-jutong-col") ||
+            e.target.getAttribute("data-jutong-mat-col") ||
             e.target.getAttribute("data-jutong-kit") ||
             e.target.getAttribute("data-jutong-acc-row") ||
             e.target.getAttribute("data-jutong-acc"))
