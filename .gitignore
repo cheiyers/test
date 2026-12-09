@@ -4,3 +4,5 @@ dist
 .DS_Store
 *.local
 .vite
+tools/__pycache__/
+data/_test_extract.json
