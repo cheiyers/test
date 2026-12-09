@@ -122,9 +122,14 @@ def parse_header(doc) -> dict:
         "currency": "RMB",
         "totalAmount": "",
         "tel": "",
+        "rushFlag": "",
+        "rushNote": "",
+        "brand": "",
+        "poRevision": "",
     }
     full = "\n".join(ln["text"] for ln in lines)
     header.update(extract_order_ids(full))
+    header.update(extract_header_marks(full))
     m = re.search(r"VAT No:\s*(\S+)", full)
     if m:
         header["vatNo"] = m.group(1)
@@ -240,6 +245,29 @@ def extract_order_ids(full: str) -> dict:
         if m and not ids["serviceOrderNo"]:
             ids["serviceOrderNo"] = m.group(1)
     return ids
+
+
+def extract_header_marks(full: str) -> dict:
+    text = full or ""
+    compact = compact_text(text)
+    out = {"rushFlag": "", "rushNote": "", "brand": "", "poRevision": ""}
+    m = re.search(r"3F\s*催货指令确认[^\n]*", text)
+    if m:
+        out["rushNote"] = m.group(0).strip()
+    if "3F催货" in compact:
+        out["rushFlag"] = "3F催货"
+    elif re.search(r"(^|\n)\s*催货\s*(\n|$)", text):
+        out["rushFlag"] = "催货"
+    m = re.search(r"品牌\s*[:：]\s*(\S+)", text)
+    if m:
+        out["brand"] = m.group(1)
+    m = re.search(r"版本号[:：]?(\d+)", compact)
+    if m:
+        out["poRevision"] = m.group(1)
+    if out["brand"] == "GiantKONE" or "巨人通力电梯" in compact:
+        out["company"] = "GiantKONE Elevators Co. Ltd."
+        out["companyZh"] = "巨人通力电梯有限公司"
+    return out
 
 
 def extract_total_amount(lines) -> str:

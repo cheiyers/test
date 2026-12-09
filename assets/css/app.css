@@ -142,7 +142,18 @@ input[type="text"] {
 }
 .po-card header { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
 .kicker { margin: 0; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--gold); }
-.po-card h3 { margin: 2px 0 0; }
+.po-card h3 { margin: 2px 0 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.po-card .rush {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #f6e7c3;
+  border: 1px solid var(--gold);
+  color: #7a4e00;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
 .po-total { font-weight: 700; color: var(--navy); }
 .po-card dl { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
 .po-card dt { font-size: 11px; color: var(--muted); }

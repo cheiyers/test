@@ -29,4 +29,13 @@ assert.strictEqual(pdfjsSplit.poNumber, "4801154682");
 assert.strictEqual(pdfjsSplit.purchaseOrderNo, "PO202624V35");
 assert.strictEqual(parser.extractOrderIds("No. 4801006558").poNumber, "4801006558");
 
+const rush = parser.extractHeaderMarks(
+  "采购订单\n3F催货\n采购单号： 4802107360版本号： 2\n品牌: GiantKONE\n3F催货指令确认,请按照订单交货期准时交货!\n"
+);
+assert.strictEqual(rush.rushFlag, "3F催货");
+assert.ok(rush.rushNote.indexOf("准时交货") >= 0);
+assert.strictEqual(rush.brand, "GiantKONE");
+assert.strictEqual(rush.poRevision, "2");
+assert.strictEqual(parser.extractHeaderMarks("Purchase order\nNo. 4801006558").rushFlag, "");
+
 console.log("ok order line and PO ids");

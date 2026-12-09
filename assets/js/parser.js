@@ -99,9 +99,14 @@
       currency: "RMB",
       totalAmount: "",
       tel: "",
+      rushFlag: "",
+      rushNote: "",
+      brand: "",
+      poRevision: "",
     };
     const full = lines.map((l) => l.text).join("\n");
     Object.assign(header, extractOrderIds(full));
+    Object.assign(header, extractHeaderMarks(full));
     const vat = full.match(/VAT No:\s*(\S+)/);
     if (vat) header.vatNo = vat[1];
     const tel = full.match(/Tel:\s*(\d+)/);
@@ -228,6 +233,25 @@
       if (so && !ids.serviceOrderNo) ids.serviceOrderNo = so[1];
     });
     return ids;
+  }
+
+  function extractHeaderMarks(full) {
+    const text = String(full || "");
+    const compact = compactText(text);
+    const out = { rushFlag: "", rushNote: "", brand: "", poRevision: "" };
+    const note = text.match(/3F\s*催货指令确认[^\n]*/);
+    if (note) out.rushNote = note[0].trim();
+    if (/3F催货/.test(compact)) out.rushFlag = "3F催货";
+    else if (/(^|\n)\s*催货\s*(\n|$)/.test(text)) out.rushFlag = "催货";
+    const brand = text.match(/品牌\s*[:：]\s*(\S+)/);
+    if (brand) out.brand = brand[1];
+    const rev = compact.match(/版本号[:：]?(\d+)/);
+    if (rev) out.poRevision = rev[1];
+    if (out.brand === "GiantKONE" || compact.indexOf("巨人通力电梯") >= 0) {
+      out.company = "GiantKONE Elevators Co. Ltd.";
+      out.companyZh = "巨人通力电梯有限公司";
+    }
+    return out;
   }
 
   function extractTotalAmount(lines) {
@@ -780,6 +804,8 @@
       item.salesOrderRef,
       item.projectRef,
       item.shippingInstruction,
+      header && header.rushFlag,
+      header && header.rushNote,
       ...(item.specs || []).flatMap((s) => [s.key, s.code, s.value]),
       ...(item.bom || []).flatMap((b) => [b.material, b.description]),
     ];
@@ -809,6 +835,7 @@
     matchKeyword,
     matchOrderLine,
     extractOrderIds,
+    extractHeaderMarks,
     normalizeDocs,
     normalizeBom,
   };

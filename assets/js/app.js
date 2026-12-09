@@ -20,6 +20,9 @@
     { id: "salesOrderRef", label: "\u9500\u552e\u8ba2\u5355" },
     { id: "projectRef", label: "\u9879\u76ee\u53f7" },
     { id: "shippingInstruction", label: "\u53d1\u8d27\u8bf4\u660e" },
+    { id: "rushFlag", label: "\u50ac\u8d27" },
+    { id: "rushNote", label: "\u50ac\u8d27\u8bf4\u660e" },
+    { id: "brand", label: "\u54c1\u724c" },
     { id: "rev", label: "REV" },
     { id: "page", label: "\u9875\u7801" },
     { id: "category", label: "\u7c7b\u522b" },
@@ -47,6 +50,7 @@
     "salesOrderRef",
     "projectRef",
     "shippingInstruction",
+    "rushFlag",
   ];
   const DEFAULT_BOM = BOM_FIELDS.map((f) => f.id);
   const DEFAULT_KEYWORDS = [
@@ -329,6 +333,12 @@
         return item.projectRef || "";
       case "shippingInstruction":
         return item.shippingInstruction || "";
+      case "rushFlag":
+        return (doc.header && doc.header.rushFlag) || "";
+      case "rushNote":
+        return (doc.header && doc.header.rushNote) || "";
+      case "brand":
+        return (doc.header && doc.header.brand) || "";
       case "rev":
         return item.rev || "";
       case "page":
@@ -931,11 +941,14 @@
               h.purchaseOrderNo
             )}</p>`
           : "";
+        const rushBadge = h.rushFlag
+          ? `<span class="rush" title="${escapeHtml(h.rushNote || h.rushFlag)}">${escapeHtml(h.rushFlag)}</span>`
+          : "";
         return `<article class="po-card">
           <header>
             <div>
-              <p class="kicker">Purchase order</p>
-              <h3>No. ${escapeHtml(h.poNumber || "-")}</h3>
+              <p class="kicker">${escapeHtml(h.brand || h.companyZh || "Purchase order")}</p>
+              <h3>No. ${escapeHtml(h.poNumber || "-")}${rushBadge}</h3>
               ${extraPo}
             </div>
             <div class="po-total">${escapeHtml(h.currency || "RMB")} ${escapeHtml(
@@ -951,6 +964,13 @@
         )}</dd></div>
             <div class="wide"><dt>\u9001\u8d27</dt><dd>${escapeHtml(h.deliveryAddress || "-")}</dd></div>
             <div><dt>\u8d26\u671f</dt><dd>${escapeHtml(h.termsOfPayment || "-")}</dd></div>
+            ${
+              h.rushFlag
+                ? `<div class="wide"><dt>\u50ac\u8d27</dt><dd>${escapeHtml(h.rushFlag)}${
+                    h.rushNote ? " · " + escapeHtml(h.rushNote) : ""
+                  }</dd></div>`
+                : ""
+            }
             <div><dt>\u9875\u6570 / \u884c\u6570</dt><dd>${d.pages} \u9875 \u00b7 ${d.itemCount} \u884c \u00b7 \u8bc6\u522b\u5408\u8ba1 ${fmtMoney(
           d.sumAmount
         )}</dd></div>

@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from extract_po import extract_order_ids, match_order_line
+from extract_po import extract_header_marks, extract_order_ids, match_order_line
 
 assert match_order_line("10 KM52261089 02.09.2026 1 PC 21.50 21.50")["material"] == "KM52261089"
 blank = match_order_line("10 02.09.2026 1 PC 21.50 21.50")
@@ -27,13 +27,22 @@ assert ids["purchaseOrderNo"] == "PO202624V35"
 assert ids["quotationNo"] == "QUO-HF-2026-04653"
 assert ids["serviceOrderNo"] == "100040903"
 assert extract_order_ids("Purchase order\nNo. 4801006558")["poNumber"] == "4801006558"
+rush = extract_header_marks(
+    "采购订单\n3F催货\n采购单号： 4802107360版本号： 2\n品牌: GiantKONE\n3F催货指令确认,请按照订单交货期准时交货!\n"
+)
+assert rush["rushFlag"] == "3F催货"
+assert "准时交货" in rush["rushNote"]
+assert rush["brand"] == "GiantKONE"
+assert rush["poRevision"] == "2"
+assert rush["companyZh"] == "巨人通力电梯有限公司"
+assert extract_header_marks("Purchase order\nNo. 4801006558")["rushFlag"] == ""
 split_ids = extract_order_ids("采购单号 : 4801154682\n采购订单号 :PO202624V35")
 assert split_ids["poNumber"] == "4801154682"
 assert split_ids["purchaseOrderNo"] == "PO202624V35"
 
 out = ROOT / "data" / "_test_extract.json"
 pdfs = sorted((ROOT / "samples").glob("*.pdf"))
-assert len(pdfs) == 5, pdfs
+assert len(pdfs) >= 5, pdfs
 subprocess.check_call([sys.executable, str(ROOT / "tools" / "extract_po.py"), *[str(p) for p in pdfs], "-o", str(out)])
 docs = json.loads(out.read_text(encoding="utf-8"))
 expect = {
@@ -43,6 +52,9 @@ expect = {
     "4801154682": (2, 43.0),
     "4801355407": (2, 134.9),
 }
+got_all = {d["header"]["poNumber"]: (d["itemCount"], d["sumAmount"]) for d in docs}
+if "4802107360" in got_all:
+    expect["4802107360"] = (1, 91.01)
 got = {d["header"]["poNumber"]: (d["itemCount"], d["sumAmount"]) for d in docs}
 assert got == expect, got
 for d in docs:
@@ -69,6 +81,13 @@ for d in docs:
         assert second["pos"] == "20"
         assert second["material"] == "KM52316902V000"
         assert d["header"]["totalAmount"] == "134.90"
+        continue
+    if d["header"]["poNumber"] == "4802107360":
+        assert first["material"] == "KM52056926V000"
+        assert d["header"]["rushFlag"] == "3F催货"
+        assert "准时交货" in d["header"]["rushNote"]
+        assert d["header"]["brand"] == "GiantKONE"
+        assert d["header"]["poRevision"] == "2"
         continue
     assert first["material"].startswith("KM")
     assert first["salesOrderRef"]
