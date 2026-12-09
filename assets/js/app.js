@@ -1753,26 +1753,27 @@
     if (!el) return;
     const meta = state.bomTemplateMeta;
     const base =
-      "点「打开巨通新国标」读取内置 BOM。网页若拦 .xlsm，会用同目录的 JSON 模板；也可选择或拖入本地工作簿。";
+      "改过 BOM 里的公式物料后，请再点「选择本地工作簿」选一次该文件，系统会按新表重画套件、配件和按物料分列的映射。点「打开巨通新国标」读的是内置模板，不会自动读你硬盘上改过的文件。";
     if (!meta) {
-      el.textContent = base + "也可先点「更新 BOM 模板」核对划分。配件仅在 PDF 出现该客户物料号时输出。";
+      el.textContent = base;
       return;
     }
     const when = formatShanghai(meta.savedAt);
+    const mats = (meta.kitMats || []).filter(Boolean).join("、") || "无";
     el.textContent =
       base +
-      " 当前缓存：" +
+      " 当前已读：" +
       (meta.fileName || "未命名") +
       (when ? " · " + when : "") +
-      " · 公式套件 " +
-      meta.kitCount +
-      " 组（至第 " +
+      " · 公式物料 " +
+      mats +
+      "（套件至第 " +
       meta.lastKitRow +
-      " 行）· 单独配件 " +
-      meta.accessoryCount +
-      " 行（自第 " +
+      " 行）· 配件自第 " +
       meta.accessoryFrom +
-      " 行）。";
+      " 行共 " +
+      meta.accessoryCount +
+      " 条。";
   }
 
   function jutongPresetUid() {
@@ -2223,7 +2224,8 @@
       if (!file) return;
       try {
         await applyJutongFile(file);
-        toast("已打开「" + file.name + "」的 BOM，请核对该行该列映射");
+        const mats = ((state.bomTemplateMeta && state.bomTemplateMeta.kitMats) || []).join("、") || "无";
+        toast("已按「" + file.name + "」重读 BOM，公式物料：" + mats);
       } catch (err) {
         console.error(err);
         toast("打不开该文件：" + (err.message || err));
@@ -2248,7 +2250,8 @@
         if (!file) return;
         try {
           await applyJutongFile(file);
-          toast("已打开「" + file.name + "」的 BOM");
+          const mats = ((state.bomTemplateMeta && state.bomTemplateMeta.kitMats) || []).join("、") || "无";
+          toast("已按「" + file.name + "」重读 BOM，公式物料：" + mats);
         } catch (err) {
           toast("打不开该文件：" + (err.message || err));
         }
