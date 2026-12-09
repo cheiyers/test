@@ -628,12 +628,38 @@
     return filled;
   }
 
+  function workbookFromRaw(raw) {
+    var XLSX = global.XLSX;
+    if (!XLSX) throw new Error("缺少 Excel 库");
+    var wb = XLSX.utils.book_new();
+    writeSheet(wb, "BOM", (raw && raw.bomRows) || []);
+    if (raw && raw.keywords) writeSheet(wb, "关键字", raw.keywords);
+    writeSheet(wb, "订单", [(raw && raw.orderHeader) || DEFAULT_ORDER_HEADER]);
+    writeSheet(wb, "识别表", [["文件名", "采购单号", "项目物料", "交货期", "数量"]]);
+    return wb;
+  }
+
+  function fillRawWorkbook(raw, parents, options) {
+    var filled = fillOrder(raw, parents, options);
+    var wb = workbookFromRaw(raw);
+    var sum = templateSummary(raw);
+    filled.accessoryFrom = sum.accessoryFrom;
+    filled.kitCount = sum.kitCount;
+    filled.accessoryCount = sum.accessoryCount;
+    writeSheet(wb, "订单", filled.aoa);
+    writeSheet(wb, "识别表", recognizeAoa(parents));
+    filled.wb = wb;
+    return filled;
+  }
+
   var api = {
     ACCESSORY_FROM: ACCESSORY_FROM,
     parseTemplate: parseTemplate,
     detectAccessoryFrom: detectAccessoryFrom,
     fillOrder: fillOrder,
     fillWorkbook: fillWorkbook,
+    workbookFromRaw: workbookFromRaw,
+    fillRawWorkbook: fillRawWorkbook,
     templateFromWorkbook: templateFromWorkbook,
     rawTemplateFromWorkbook: rawTemplateFromWorkbook,
     templateSummary: templateSummary,

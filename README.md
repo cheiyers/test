@@ -14,7 +14,7 @@ python3 -m http.server 8080
 - 按类别勾选；可自定义订单行字段、规格关键字、子件字段
 - 订单结果映射：模板列、公式（FIELD / BOM / MATCOUNT / KEYHAS / BOMKEY 等）、方案可导出导入
 - 巨人通力表头 **3F催货** 会识别为催货标记和催货说明
-- **巨通新国标**：模板在 `data/jutong-xinguobiao.xlsm`。点按钮后按 BOM 列自选识别字段/子件参数，勾选要展开的套件与配件，再生成「订单」表（多张采购单一起写出）。BOM 改过可用「更新 BOM 模板」
+- **巨通新国标**：点按钮读取内置 BOM（`data/jutong-bom-template.json`）。网页若拦 `.xlsm`，可拖入本地工作簿。映射行列后生成可打开的 `.xlsx`「订单」表（多张采购单一起写出）
 
 ## 命令行提取
 

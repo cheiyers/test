@@ -191,12 +191,16 @@
         <h2>巨通新国标</h2>
         <span class="hint">工作簿在仓库 data/jutong-xinguobiao.xlsm。点开后按 BOM 表头自选识别列（含子件参数），再生成「订单」表，多张采购单一起展开。</span>
       </div>
-      <p class="hint" id="bomTplHint">尚未加载 BOM。点「打开巨通新国标」读取项目里的模板；改过 BOM 可用「更新 BOM 模板」换文件。</p>
+      <p class="hint" id="bomTplHint">点「打开巨通新国标」读取内置 BOM。若网页拦了宏文件，会改走内置表；也可把原 xlsm 拖到下面。</p>
       <div class="actions" style="margin-bottom:10px">
         <button class="primary" id="btnJutongLoad" type="button">打开巨通新国标</button>
         <button class="secondary" id="btnJutongGen" type="button">生成订单表</button>
-        <button class="ghost" id="btnBomUpdate" type="button">更新 BOM 模板</button>
-        <input id="bomXlsm" type="file" accept=".xlsm,.xlsx,application/vnd.ms-excel.sheet.macroEnabled.12,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden />
+        <button class="ghost" id="btnBomUpdate" type="button">选择本地工作簿</button>
+        <input id="bomXlsm" type="file" accept=".xlsm,.xlsx,.json,application/json,application/vnd.ms-excel.sheet.macroEnabled.12,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden />
+      </div>
+      <div class="dropzone map-drop" id="jutongDrop">
+        <strong>打不开内置文件时，把巨通新国标 .xlsx / .xlsm 拖到这里</strong>
+        <span>浏览器会读取其中的 BOM 表，不上传到服务器。</span>
       </div>
       <div id="jutongMaps">
         <div>

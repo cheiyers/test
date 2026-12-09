@@ -1751,7 +1751,7 @@
     if (!el) return;
     const meta = state.bomTemplateMeta;
     const base =
-      "「填入巨通订单表」每次都从你选的工作簿现读 BOM。改过套件行、配件或「最后一行行数」后重新选择该文件即可更新。";
+      "点「打开巨通新国标」读取内置 BOM。网页若拦 .xlsm，会用同目录的 JSON 模板；也可选择或拖入本地工作簿。";
     if (!meta) {
       el.textContent = base + "也可先点「更新 BOM 模板」核对划分。配件仅在 PDF 出现该客户物料号时输出。";
       return;
@@ -1878,33 +1878,78 @@
     saveJutongMapping();
   }
 
-  async function workbookFromBuffer(buf) {
-    return XLSX.read(new Uint8Array(buf), { type: "array", cellFormula: true, bookVBA: true });
+  function workbookFromBuffer(buf) {
+    const data = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+    try {
+      return XLSX.read(data, { type: "array", cellFormula: true, bookVBA: true });
+    } catch (err) {
+      return XLSX.read(data, { type: "array", cellFormula: true });
+    }
   }
 
-  async function applyJutongWorkbook(buf, fileName) {
-    const wb = await workbookFromBuffer(buf);
-    const raw = BomOrderFill.rawTemplateFromWorkbook(wb);
-    state.jutongWbBuffer = buf;
-    state.jutongWbName = fileName || "jutong-xinguobiao.xlsm";
-    rememberBomTemplate(raw, state.jutongWbName);
+  async function applyJutongRaw(raw, fileName) {
+    if (!raw || !raw.bomRows || !raw.bomRows.length) throw new Error("文件里没有可用的 BOM 表");
+    rememberBomTemplate(raw, fileName || "巨通新国标");
     const tpl = BomOrderFill.parseTemplate(raw);
     ensureJutongKeywords(tpl);
     ensureJutongMapping(tpl);
     savePrefs();
     render();
-    return { wb, tpl };
+    return tpl;
+  }
+
+  async function applyJutongWorkbook(buf, fileName) {
+    const wb = workbookFromBuffer(buf);
+    const raw = BomOrderFill.rawTemplateFromWorkbook(wb);
+    state.jutongWbBuffer = buf;
+    state.jutongWbName = fileName || "jutong-xinguobiao.xlsx";
+    await applyJutongRaw(raw, state.jutongWbName);
+    return { wb };
+  }
+
+  async function applyJutongFile(file) {
+    const name = file && file.name ? file.name : "巨通新国标";
+    if (/\.json$/i.test(name)) {
+      const text = await file.text();
+      const raw = JSON.parse(text);
+      state.jutongWbBuffer = null;
+      state.jutongWbName = name;
+      await applyJutongRaw(raw, name);
+      return;
+    }
+    const buf = await file.arrayBuffer();
+    await applyJutongWorkbook(buf, name);
   }
 
   async function openBundledJutong() {
-    if (!window.XLSX || !window.BomOrderFill) throw new Error("未加载订单表模块");
-    const res = await fetch(JUTONG_XLSM);
-    if (!res.ok) throw new Error("没有找到 " + JUTONG_XLSM + "，请把巨通新国标放到该路径");
-    const buf = await res.arrayBuffer();
-    await applyJutongWorkbook(buf, "jutong-xinguobiao.xlsm");
-    toast("已打开项目中的巨通新国标，请选择要映射的行列后生成订单表");
+    if (!window.BomOrderFill) throw new Error("未加载订单表模块");
     const panel = $("#jutongPanel");
     if (panel) panel.scrollIntoView({ behavior: "smooth", block: "start" });
+    const errors = [];
+    try {
+      const res = await fetch("data/jutong-bom-template.json", { cache: "no-store" });
+      if (!res.ok) throw new Error("内置模板 HTTP " + res.status);
+      const raw = await res.json();
+      state.jutongWbBuffer = null;
+      state.jutongWbName = "巨通新国标.xlsx";
+      const tpl = await applyJutongRaw(raw, "巨通新国标");
+      toast("已打开巨通新国标 BOM：套件 " + tpl.kits.length + " 组，配件 " + tpl.accessories.length + " 行");
+      return;
+    } catch (err) {
+      errors.push(err.message || String(err));
+    }
+    try {
+      const res = await fetch(JUTONG_XLSM, { cache: "no-store" });
+      if (!res.ok) throw new Error("xlsm HTTP " + res.status);
+      const buf = await res.arrayBuffer();
+      await applyJutongWorkbook(buf, "jutong-xinguobiao.xlsm");
+      toast("已打开巨通新国标工作簿，请映射行列后生成订单表");
+      return;
+    } catch (err) {
+      errors.push(err.message || String(err));
+    }
+    toast("网页打不开内置文件（" + errors.join("；") + "）。请选择或拖入本地巨通新国标");
+    $("#bomXlsm").click();
   }
 
   async function generateJutongOrder() {
@@ -1912,28 +1957,25 @@
     const vis = visibleParents();
     if (!vis.length) return toast("没有可导出的订单行");
     readJutongMappingFromForm();
-    let buf = state.jutongWbBuffer;
-    if (!buf) {
-      const res = await fetch(JUTONG_XLSM);
-      if (!res.ok) throw new Error("请先打开巨通新国标");
-      buf = await res.arrayBuffer();
-      await applyJutongWorkbook(buf, "jutong-xinguobiao.xlsm");
+    if (!state.bomTemplateRaw && !state.jutongWbBuffer) {
+      await openBundledJutong();
     }
-    const wb = await workbookFromBuffer(buf);
-    const filled = BomOrderFill.fillWorkbook(wb, vis, {
-      mapping: state.jutongMapping,
-      getValue: mappedGetValue,
-    });
-    const baseName = String(state.jutongWbName || "巨通新国标").replace(/\.(xlsm|xlsx)$/i, "") + "-订单";
-    try {
-      if (/\.xlsm$/i.test(state.jutongWbName || "") && wb.vbaraw) {
-        XLSX.writeFile(wb, baseName + ".xlsm", { bookType: "xlsm", bookVBA: true });
-      } else XLSX.writeFile(wb, baseName + ".xlsx");
-    } catch (err) {
-      XLSX.writeFile(wb, baseName + ".xlsx");
+    const opts = { mapping: state.jutongMapping, getValue: mappedGetValue };
+    let filled;
+    let wb;
+    if (state.jutongWbBuffer) {
+      wb = workbookFromBuffer(state.jutongWbBuffer);
+      filled = BomOrderFill.fillWorkbook(wb, vis, opts);
+    } else if (state.bomTemplateRaw) {
+      filled = BomOrderFill.fillRawWorkbook(state.bomTemplateRaw, vis, opts);
+      wb = filled.wb;
+    } else {
+      throw new Error("还没有巨通 BOM，请先打开或选择文件");
     }
+    const baseName = String(state.jutongWbName || "巨通新国标").replace(/\.(xlsm|xlsx|json)$/i, "") + "-订单";
+    XLSX.writeFile(wb, baseName + ".xlsx");
     const extra = filled.unmatched.length ? "；未匹配物料 " + filled.unmatched.length + " 条" : "";
-    toast("已生成「订单」" + filled.rowCount + " 行（" + vis.length + " 条识别订单行）" + extra);
+    toast("已生成可打开的 Excel「订单」" + filled.rowCount + " 行（" + vis.length + " 条识别订单行）" + extra);
   }
 
   function exportJson() {
@@ -2047,14 +2089,39 @@
       e.target.value = "";
       if (!file) return;
       try {
-        const buf = await file.arrayBuffer();
-        await applyJutongWorkbook(buf, file.name);
-        toast("已用新文件更新 BOM 模板，请核对该行该列映射");
+        await applyJutongFile(file);
+        toast("已打开「" + file.name + "」的 BOM，请核对该行该列映射");
       } catch (err) {
         console.error(err);
-        toast(err.message || String(err));
+        toast("打不开该文件：" + (err.message || err));
       }
     });
+    const jutongDrop = $("#jutongDrop");
+    if (jutongDrop) {
+      ["dragenter", "dragover"].forEach((ev) =>
+        jutongDrop.addEventListener(ev, (e) => {
+          e.preventDefault();
+          jutongDrop.classList.add("over");
+        })
+      );
+      ["dragleave", "drop"].forEach((ev) =>
+        jutongDrop.addEventListener(ev, (e) => {
+          e.preventDefault();
+          jutongDrop.classList.remove("over");
+        })
+      );
+      jutongDrop.addEventListener("drop", async (e) => {
+        const file = e.dataTransfer.files && e.dataTransfer.files[0];
+        if (!file) return;
+        try {
+          await applyJutongFile(file);
+          toast("已打开「" + file.name + "」的 BOM");
+        } catch (err) {
+          toast("打不开该文件：" + (err.message || err));
+        }
+      });
+      jutongDrop.addEventListener("click", () => $("#bomXlsm").click());
+    }
     const jutongPanel = $("#jutongPanel");
     if (jutongPanel) {
       jutongPanel.addEventListener("change", (e) => {
