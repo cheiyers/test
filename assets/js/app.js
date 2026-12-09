@@ -1689,6 +1689,44 @@
     XLSX.writeFile(wb, exportFileName("xlsx"));
   }
 
+  async function exportBomOrderFile(file) {
+    if (!window.XLSX || !window.BomOrderFill) return toast("未加载订单表模块");
+    const vis = visibleParents();
+    if (!vis.length) return toast("没有可导出的行");
+    let wb;
+    let baseName = "巨通新国标-订单";
+    if (file) {
+      const buf = await file.arrayBuffer();
+      wb = XLSX.read(new Uint8Array(buf), { type: "array", cellFormula: true, bookVBA: true });
+      baseName = String(file.name || baseName).replace(/\.(xlsm|xlsx)$/i, "") + "-订单";
+      const filled = BomOrderFill.fillWorkbook(wb, vis);
+      const wantXlsm = /\.xlsm$/i.test(file.name) && wb.vbaraw;
+      try {
+        if (wantXlsm) XLSX.writeFile(wb, baseName + ".xlsm", { bookType: "xlsm", bookVBA: true });
+        else XLSX.writeFile(wb, baseName + ".xlsx");
+      } catch (err) {
+        XLSX.writeFile(wb, baseName + ".xlsx");
+      }
+      const extra = filled.unmatched.length ? "；未匹配物料 " + filled.unmatched.length + " 条" : "";
+      toast("已写入「订单」" + filled.rowCount + " 行" + extra);
+      return;
+    }
+    const res = await fetch("data/jutong-bom-template.json");
+    if (!res.ok) throw new Error("没有巨通 BOM 模板，请选择 xlsm 文件");
+    const tplRaw = await res.json();
+    wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(tplRaw.bomRows || []), "BOM");
+    if (tplRaw.keywords) {
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(tplRaw.keywords), "关键字");
+    }
+    const filled = BomOrderFill.fillOrder(tplRaw, vis);
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(filled.aoa), "订单");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(BomOrderFill.recognizeAoa(vis)), "识别表");
+    XLSX.writeFile(wb, baseName + ".xlsx");
+    const extra = filled.unmatched.length ? "；未匹配物料 " + filled.unmatched.length + " 条" : "";
+    toast("已按内置 BOM 模板写出「订单」" + filled.rowCount + " 行" + extra);
+  }
+
   function exportJson() {
     const vis = visibleParents();
     const payload = {
@@ -1780,6 +1818,21 @@
     $("#btnCsv").addEventListener("click", exportCsv);
     $("#btnXlsx").addEventListener("click", exportXlsx);
     $("#btnJson").addEventListener("click", exportJson);
+    $("#btnBomOrder").addEventListener("click", () => {
+      if (!visibleParents().length) return toast("没有可导出的行");
+      $("#bomXlsm").click();
+    });
+    $("#bomXlsm").addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = "";
+      if (!file) return;
+      try {
+        await exportBomOrderFile(file);
+      } catch (err) {
+        console.error(err);
+        toast(err.message || String(err));
+      }
+    });
     $("#toggleStructure").addEventListener("click", () => {
       $("#structureBody").classList.toggle("collapsed");
       $("#toggleStructure").textContent = $("#structureBody").classList.contains("collapsed")

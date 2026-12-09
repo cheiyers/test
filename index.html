@@ -87,6 +87,9 @@
             <button class="primary" id="btnXlsx" type="button">导出 Excel</button>
             <button class="secondary" id="btnCsv" type="button">导出 CSV</button>
             <button class="warn" id="btnJson" type="button">导出 JSON</button>
+            <button class="secondary" id="btnBomOrder" type="button">填入巨通订单表</button>
+            <input id="bomXlsm" type="file" accept=".xlsm,.xlsx,application/vnd.ms-excel.sheet.macroEnabled.12,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden />
+            <p class="hint" style="margin:8px 0 0">「填入巨通订单表」：选择巨通新国标工作簿，按<strong>客户物料号</strong>对照 BOM。第 2–30 行公式套件整块展开并填入井道尺寸；第 31 行以下仅当 PDF 出现该料号时输出，数量用订单数量。结果写回该文件的「订单」表后下载。</p>
           </div>
         </div>
       </div>
@@ -274,6 +277,7 @@
   <script src="assets/js/display-presets.js"></script>
   <script src="assets/js/map-formula.js"></script>
   <script src="assets/js/export-map.js"></script>
+  <script src="assets/js/bom-order-fill.js"></script>
   <script src="assets/js/app.js"></script>
 </body>
 </html>

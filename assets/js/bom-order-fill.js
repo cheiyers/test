@@ -1,0 +1,490 @@
+/* Expand recognized PO lines into the 巨通 BOM 「订单」 sheet. */
+(function (global) {
+  var ACCESSORY_FROM = 31;
+  var COL = {
+    A: 0,
+    B: 1,
+    C: 2,
+    D: 3,
+    E: 4,
+    F: 5,
+    G: 6,
+    H: 7,
+    I: 8,
+    J: 9,
+    K: 10,
+    L: 11,
+    M: 12,
+    N: 13,
+    O: 14,
+    P: 15,
+    Q: 16,
+    R: 17,
+    S: 18,
+    T: 19,
+    U: 20,
+    V: 21,
+    W: 22,
+    X: 23,
+    Y: 24,
+  };
+
+  var DEFAULT_KEYWORDS = [
+    { word: "井道总高", code: "H" },
+    { word: "额定载重", code: "Q" },
+    { word: "底坑深度", code: "PH" },
+    { word: "井道深度", code: "WD" },
+    { word: "井道宽度", code: "WW" },
+    { word: "是否贯通", code: "TR" },
+    { word: "电梯产品平台", code: "PL" },
+    { word: "轿厢深度", code: "DD" },
+    { word: "轿厢宽度", code: "BB" },
+    { word: "Sales order ref.", code: "SA" },
+    { word: "日期", code: "DA" },
+  ];
+
+  var DEFAULT_ORDER_HEADER = [
+    "采购单号",
+    "销售订单号",
+    "订单日期",
+    "月",
+    "客户名称",
+    "井道总高H[mm]",
+    "额定载重Q[kg]",
+    "底坑深度PH",
+    "井道深度__WD[mm]/轿厢深度__DD",
+    "井道宽度_WW[mm] /轿厢宽度_BB",
+    "是否贯通",
+    "电梯产品平台",
+    "井道照明灯/  轿顶照明灯",
+    "HL物料号",
+    "客户物料号",
+    "产品名称",
+    "巨通规格型号",
+    "海联规格型号",
+    "单位",
+    "数量",
+    "单价（未税）",
+    "金额（未税）",
+    "识别单价（未税）",
+    "识别金额（未税）",
+    "客户预交期",
+  ];
+
+  function cellVal(cell) {
+    if (cell == null) return null;
+    if (typeof cell === "object" && !Array.isArray(cell)) {
+      if (cell.f != null && String(cell.f).trim()) {
+        var f = String(cell.f).trim();
+        return f.charAt(0) === "=" ? f : "=" + f;
+      }
+      if (cell.v != null) return cell.v;
+    }
+    return cell;
+  }
+
+  function isFormula(v) {
+    return typeof v === "string" && v.charAt(0) === "=";
+  }
+
+  function shiftFormula(formula, rowDelta) {
+    if (!isFormula(formula) || !rowDelta) return formula;
+    return String(formula).replace(/(\$?)([A-Za-z]{1,3})(\$?)(\d+)/g, function (_, absCol, col, absRow, row) {
+      if (absRow === "$") return absCol + col + absRow + row;
+      return absCol + col + absRow + (Number(row) + rowDelta);
+    });
+  }
+
+  function normMat(s) {
+    return String(s || "")
+      .trim()
+      .toUpperCase()
+      .replace(/\s+/g, "");
+  }
+
+  function materialsMatch(poMat, bomO, poDesc) {
+    var a = normMat(poMat);
+    var b = normMat(bomO);
+    if (!a || !b) return false;
+    if (a === b) return true;
+    var cut = b.search(/[-：:]/);
+    if (cut > 0 && a === b.slice(0, cut)) {
+      var suffix = String(bomO || "").slice(String(bomO).search(/[-：:]/) + 1);
+      var blob = String(poDesc || "");
+      if (!suffix) return true;
+      return blob.indexOf(suffix) >= 0 || blob.indexOf(String(bomO || "")) >= 0;
+    }
+    return false;
+  }
+
+  function firstNumber(s) {
+    if (typeof s === "number" && isFinite(s)) return s;
+    var m = String(s == null ? "" : s)
+      .replace(/,/g, "")
+      .match(/-?\d+(?:\.\d+)?/);
+    return m ? Number(m[0]) : "";
+  }
+
+  function parseKeywords(rows) {
+    var out = DEFAULT_KEYWORDS.slice();
+    (rows || []).forEach(function (row, i) {
+      if (i === 0) return;
+      var word = row && row[0];
+      var code = row && row[1];
+      if (!word || !code) return;
+      var item = { word: String(word).split(",")[0].trim(), code: String(code).trim() };
+      var idx = out.findIndex(function (k) {
+        return k.code === item.code;
+      });
+      if (idx >= 0) out[idx] = item;
+      else out.push(item);
+    });
+    return out;
+  }
+
+  function wordsForCode(keywords, code) {
+    var list = [];
+    (keywords || DEFAULT_KEYWORDS).forEach(function (k) {
+      if (k.code === code && k.word) list.push(k.word);
+    });
+    return list;
+  }
+
+  function specRaw(item, needles) {
+    var specs = (item && item.specs) || [];
+    for (var i = 0; i < needles.length; i++) {
+      var n = String(needles[i] || "").toLowerCase();
+      if (!n) continue;
+      for (var j = 0; j < specs.length; j++) {
+        var s = specs[j] || {};
+        var key = String(s.key || "").toLowerCase();
+        var code = String(s.code || "").toLowerCase();
+        if (key.indexOf(n) >= 0 || code === n) return s.value || s.code || "";
+      }
+    }
+    return "";
+  }
+
+  function specFor(item, keywords, code, extra) {
+    var needles = wordsForCode(keywords, code).concat(extra || []);
+    return specRaw(item, needles);
+  }
+
+  function ynThrough(v) {
+    var s = String(v || "").trim();
+    if (!s) return "";
+    if (/否|非贯通|no|n\b|false/i.test(s)) return "否";
+    if (/是|贯通|yes|y\b|true|through/i.test(s)) return "是";
+    return s;
+  }
+
+  function platformOf(v) {
+    var s = String(v || "").trim();
+    if (!s) return "";
+    if (/\bMONO\b/i.test(s)) return /小机房|MINI/i.test(s) ? s : "MONO";
+    return s;
+  }
+
+  function parseLooseDate(v) {
+    if (!v) return "";
+    if (v instanceof Date && !isNaN(v.getTime())) return v;
+    var s = String(v).trim();
+    var m = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+    if (m) return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+    m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    m = s.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})/);
+    if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    return s;
+  }
+
+  function rowCells(src, len) {
+    var out = [];
+    var n = len || 25;
+    for (var i = 0; i < n; i++) out.push(src && src[i] != null ? cellVal(src[i]) : null);
+    return out;
+  }
+
+  function parseTemplate(raw) {
+    var bomRows = (raw && raw.bomRows) || [];
+    if (!bomRows.length) throw new Error("BOM 表为空");
+    var accessoryFrom = Number(raw.accessoryFromRow || ACCESSORY_FROM);
+    var keywords = parseKeywords(raw.keywords);
+    var header = (raw.orderHeader && raw.orderHeader.length ? raw.orderHeader : DEFAULT_ORDER_HEADER).slice();
+    var body = bomRows.slice(1);
+    var kits = [];
+    var accessories = [];
+    var i = 0;
+    while (i < body.length) {
+      var excelRow = i + 2;
+      var cells = rowCells(body[i]);
+      var o = cells[COL.O];
+      if (excelRow >= accessoryFrom) {
+        accessories.push({ srcRow: excelRow, cells: cells, customerMat: String(o || "") });
+        i += 1;
+        continue;
+      }
+      var block = [];
+      while (i < body.length) {
+        var r = i + 2;
+        if (r >= accessoryFrom) break;
+        var c = rowCells(body[i]);
+        if (String(c[COL.O] || "") !== String(o || "")) break;
+        block.push({ srcRow: r, cells: c });
+        i += 1;
+      }
+      if (block.length && o) {
+        kits.push({ customerMat: String(o), rows: block });
+      }
+    }
+    return { header: header, kits: kits, accessories: accessories, keywords: keywords, accessoryFrom: accessoryFrom };
+  }
+
+  function kitForMaterial(template, poMat) {
+    var hits = [];
+    (template.kits || []).forEach(function (kit) {
+      if (materialsMatch(poMat, kit.customerMat, "")) hits.push(kit);
+    });
+    return hits;
+  }
+
+  function accessoriesForMaterial(template, poMat, poDesc) {
+    var exact = [];
+    var fuzzy = [];
+    (template.accessories || []).forEach(function (row) {
+      if (normMat(row.customerMat) === normMat(poMat)) exact.push(row);
+      else if (materialsMatch(poMat, row.customerMat, poDesc)) fuzzy.push(row);
+    });
+    return exact.length ? exact : fuzzy;
+  }
+
+  function poCell(po) {
+    var s = String(po || "").trim();
+    if (/^\d+$/.test(s)) return Number(s);
+    return s;
+  }
+
+  function groupByPo(parents) {
+    var map = [];
+    var index = {};
+    (parents || []).forEach(function (row) {
+      var doc = row.doc || {};
+      var item = row.item || {};
+      var po = String((doc.header && doc.header.poNumber) || item.po || "");
+      if (!po) po = "_";
+      if (!index[po]) {
+        index[po] = { po: po, doc: doc, items: [] };
+        map.push(index[po]);
+      }
+      index[po].items.push(item);
+    });
+    return map;
+  }
+
+  function overlayHeader(dest, item, doc, specs, opts) {
+    var h = (doc && doc.header) || {};
+    dest[COL.A] = poCell(opts.po);
+    dest[COL.B] = item.salesOrderRef || h.salesOrderRef || dest[COL.B] || "";
+    dest[COL.C] = parseLooseDate(h.date || specFor(item, opts.keywords, "DA", ["日期"]));
+    dest[COL.D] = isFormula(dest[COL.D]) ? dest[COL.D] : "=MONTH(C" + opts.destRow + ")";
+    dest[COL.E] = h.companyZh || h.buyerName || dest[COL.E] || "巨人通力电梯有限公司";
+    dest[COL.F] = specs.H !== "" ? specs.H : dest[COL.F];
+    dest[COL.G] = specs.Q !== "" ? specs.Q : dest[COL.G];
+    dest[COL.H] = specs.PH !== "" ? specs.PH : dest[COL.H];
+    dest[COL.I] = specs.I !== "" ? specs.I : dest[COL.I];
+    dest[COL.J] = specs.J !== "" ? specs.J : dest[COL.J];
+    dest[COL.K] = specs.TR !== "" ? specs.TR : dest[COL.K];
+    dest[COL.L] = specs.PL !== "" ? specs.PL : dest[COL.L];
+    if (specs.M !== "" && specs.M != null) dest[COL.M] = specs.M;
+    dest[COL.Y] = parseLooseDate(item.arrDate || item.reqShippingDate || "");
+    dest[COL.W] = opts.recogPrice != null ? opts.recogPrice : null;
+    dest[COL.X] = opts.recogAmount != null ? opts.recogAmount : null;
+  }
+
+  function specsFromItem(item, keywords, kitKind) {
+    var H = firstNumber(specFor(item, keywords, "H", ["井道总高"]));
+    var Q = firstNumber(specFor(item, keywords, "Q", ["额定载重"]));
+    var PH = firstNumber(specFor(item, keywords, "PH", ["底坑"]));
+    var WD = firstNumber(specFor(item, keywords, "WD", ["井道深度"]));
+    var WW = firstNumber(specFor(item, keywords, "WW", ["井道宽度"]));
+    var DD = firstNumber(specFor(item, keywords, "DD", ["轿厢深度"]));
+    var BB = firstNumber(specFor(item, keywords, "BB", ["轿厢宽度"]));
+    var TR = ynThrough(specFor(item, keywords, "TR", ["是否贯通", "贯通"]));
+    var PL = platformOf(specFor(item, keywords, "PL", ["电梯产品平台", "产品平台"]));
+    var I = kitKind === "car" ? (DD !== "" ? DD : WD) : WD !== "" ? WD : DD;
+    var J = kitKind === "car" ? (BB !== "" ? BB : WW) : WW !== "" ? WW : BB;
+    return { H: H, Q: Q, PH: PH, I: I, J: J, TR: TR, PL: PL, M: firstNumber(item.qty) };
+  }
+
+  function emitKit(outRows, kit, item, doc, template, firstPrice) {
+    var destStart = outRows.length + 2;
+    var rowDelta = destStart - kit.rows[0].srcRow;
+    var kind = /51872514/.test(kit.customerMat) ? "car" : "shaft";
+    var specs = specsFromItem(item, template.keywords, kind);
+    kit.rows.forEach(function (src, idx) {
+      var destRow = destStart + idx;
+      var cells = src.cells.slice();
+      cells[COL.T] = shiftFormula(cells[COL.T], rowDelta);
+      cells[COL.D] = shiftFormula(cells[COL.D], rowDelta) || "=MONTH(C" + destRow + ")";
+      var v = cells[COL.V];
+      cells[COL.V] = isFormula(v) ? shiftFormula(v, rowDelta) : "=U" + destRow + "*T" + destRow;
+      overlayHeader(cells, item, doc, specs, {
+        po: (doc.header && doc.header.poNumber) || "",
+        destRow: destRow,
+        keywords: template.keywords,
+        recogPrice: idx === 0 ? firstPrice.price : null,
+        recogAmount: idx === 0 ? firstPrice.amount : null,
+      });
+      while (cells.length < 25) cells.push(null);
+      cells[COL.W] = idx === 0 ? firstPrice.price : null;
+      cells[COL.X] = idx === 0 ? firstPrice.amount : null;
+      outRows.push(cells);
+    });
+  }
+
+  function emitAccessory(outRows, acc, item, doc, template) {
+    var destRow = outRows.length + 2;
+    var cells = acc.cells.slice();
+    var qty = firstNumber(item.qty);
+    cells[COL.T] = qty === "" ? item.qty : qty;
+    cells[COL.D] = "=MONTH(C" + destRow + ")";
+    if (cells[COL.U] != null && cells[COL.U] !== "") {
+      cells[COL.V] = "=U" + destRow + "*T" + destRow;
+    }
+    var specs = specsFromItem(item, template.keywords, "acc");
+    overlayHeader(cells, item, doc, specs, {
+      po: (doc.header && doc.header.poNumber) || "",
+      destRow: destRow,
+      keywords: template.keywords,
+      recogPrice: item.price,
+      recogAmount: item.amount,
+    });
+    cells[COL.W] = item.price != null ? firstNumber(item.price) : item.price;
+    cells[COL.X] = item.amount != null ? firstNumber(item.amount) : item.amount;
+    while (cells.length < 25) cells.push(null);
+    outRows.push(cells);
+  }
+
+  function fillOrder(template, parents) {
+    var tpl = template.kits ? template : parseTemplate(template);
+    var groups = groupByPo(parents);
+    var outRows = [];
+    var unmatched = [];
+    var usedKit = {};
+    groups.forEach(function (g) {
+      var poKey = g.po;
+      var kitEmitted = {};
+      g.items.forEach(function (item) {
+        var mat = item.material || "";
+        var kits = kitForMaterial(tpl, mat);
+        if (kits.length) {
+          kits.forEach(function (kit) {
+            var mark = poKey + "||" + kit.customerMat;
+            if (kitEmitted[mark]) return;
+            kitEmitted[mark] = true;
+            usedKit[mark] = true;
+            emitKit(outRows, kit, item, g.doc, tpl, {
+              price: firstNumber(item.price),
+              amount: firstNumber(item.amount),
+            });
+          });
+          return;
+        }
+        var accs = accessoriesForMaterial(tpl, mat, item.description || "");
+        if (accs.length) {
+          accs.forEach(function (acc) {
+            emitAccessory(outRows, acc, item, g.doc, tpl);
+          });
+          return;
+        }
+        if (normMat(mat)) unmatched.push({ po: poKey, material: mat, pos: item.pos });
+      });
+    });
+    var aoa = [tpl.header.slice()];
+    outRows.forEach(function (r) {
+      aoa.push(r.slice(0, tpl.header.length));
+    });
+    return { aoa: aoa, unmatched: unmatched, rowCount: outRows.length };
+  }
+
+  function recognizeAoa(parents) {
+    var aoa = [["文件名", "采购单号", "项目物料", "交货期", "数量"]];
+    (parents || []).forEach(function (row) {
+      var doc = row.doc || {};
+      var item = row.item || {};
+      aoa.push([
+        doc.file || "",
+        (doc.header && doc.header.poNumber) || "",
+        item.material || "",
+        item.arrDate || "",
+        item.qty != null ? item.qty : "",
+      ]);
+    });
+    return aoa;
+  }
+
+  function sheetToRows(ws) {
+    if (!ws) return [];
+    var ref = ws["!ref"];
+    if (!ref) return [];
+    var XLSX = global.XLSX;
+    var range = XLSX.utils.decode_range(ref);
+    var rows = [];
+    for (var r = range.s.r; r <= range.e.r; r++) {
+      var row = [];
+      for (var c = range.s.c; c <= range.e.c; c++) {
+        var addr = XLSX.utils.encode_cell({ r: r, c: c });
+        var cell = ws[addr];
+        if (!cell) row.push(null);
+        else if (cell.f) row.push({ f: cell.f, v: cell.v });
+        else row.push(cell.v != null ? cell.v : null);
+      }
+      rows.push(row);
+    }
+    return rows;
+  }
+
+  function templateFromWorkbook(wb) {
+    var XLSX = global.XLSX;
+    if (!wb || !XLSX) throw new Error("缺少工作簿");
+    var bomWs = wb.Sheets["BOM"];
+    if (!bomWs) throw new Error("工作簿没有 BOM 表");
+    var orderWs = wb.Sheets["订单"];
+    var kwWs = wb.Sheets["关键字"];
+    return parseTemplate({
+      bomRows: sheetToRows(bomWs),
+      keywords: sheetToRows(kwWs),
+      orderHeader: orderWs ? sheetToRows(orderWs)[0] : DEFAULT_ORDER_HEADER,
+      accessoryFromRow: ACCESSORY_FROM,
+    });
+  }
+
+  function writeSheet(wb, name, aoa) {
+    var XLSX = global.XLSX;
+    var ws = XLSX.utils.aoa_to_sheet(aoa);
+    wb.Sheets[name] = ws;
+    if (wb.SheetNames.indexOf(name) < 0) wb.SheetNames.push(name);
+  }
+
+  function fillWorkbook(wb, parents) {
+    var tpl = templateFromWorkbook(wb);
+    var filled = fillOrder(tpl, parents);
+    writeSheet(wb, "订单", filled.aoa);
+    writeSheet(wb, "识别表", recognizeAoa(parents));
+    return filled;
+  }
+
+  var api = {
+    ACCESSORY_FROM: ACCESSORY_FROM,
+    parseTemplate: parseTemplate,
+    fillOrder: fillOrder,
+    fillWorkbook: fillWorkbook,
+    templateFromWorkbook: templateFromWorkbook,
+    materialsMatch: materialsMatch,
+    shiftFormula: shiftFormula,
+    recognizeAoa: recognizeAoa,
+    DEFAULT_KEYWORDS: DEFAULT_KEYWORDS,
+  };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  global.BomOrderFill = api;
+})(typeof window !== "undefined" ? window : globalThis);
