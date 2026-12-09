@@ -83,11 +83,14 @@
     activeExportMapId: "",
     lastFormulaId: "",
     matCodes: "",
+    bomTemplateRaw: null,
+    bomTemplateMeta: null,
   };
 
   const $ = (sel) => document.querySelector(sel);
   const PREFS_KEY = "kone-po-select-v1";
   const MAP_KEY = "kone-po-export-map-v1";
+  const BOM_TPL_KEY = "kone-po-bom-template-v1";
 
   function applyMapPack(pack, opts) {
     if (!window.ExportMap || !pack) return { added: 0, kept: 0 };
@@ -147,6 +150,16 @@
     try {
       const mapRaw = localStorage.getItem(MAP_KEY);
       if (mapRaw) applyMapPack(JSON.parse(mapRaw), { merge: true });
+    } catch (e) {}
+    try {
+      const bomRaw = localStorage.getItem(BOM_TPL_KEY);
+      if (bomRaw) {
+        const pack = JSON.parse(bomRaw);
+        if (pack && pack.bomRows) {
+          state.bomTemplateRaw = pack;
+          state.bomTemplateMeta = pack.meta || { fileName: pack.fileName || "" };
+        }
+      }
     } catch (e) {}
   }
 
@@ -1689,6 +1702,88 @@
     XLSX.writeFile(wb, exportFileName("xlsx"));
   }
 
+  function formatShanghai(ts) {
+    if (!ts) return "";
+    try {
+      return (
+        new Date(ts).toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" }) + "（北京时间）"
+      );
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function rememberBomTemplate(raw, fileName) {
+    if (!window.BomOrderFill || !raw) return null;
+    const sum = BomOrderFill.templateSummary(raw);
+    const meta = {
+      fileName: fileName || "",
+      savedAt: Date.now(),
+      kitCount: sum.kitCount,
+      accessoryCount: sum.accessoryCount,
+      accessoryFrom: sum.accessoryFrom,
+      lastKitRow: sum.lastKitRow,
+      kitMats: sum.kitMats,
+    };
+    const pack = Object.assign({}, raw, { fileName: meta.fileName, meta: meta });
+    state.bomTemplateRaw = pack;
+    state.bomTemplateMeta = meta;
+    try {
+      localStorage.setItem(BOM_TPL_KEY, JSON.stringify(pack));
+    } catch (e) {
+      toast("BOM 模板较大，未写入本机缓存；填入时仍以所选工作簿为准");
+    }
+    renderBomTplHint();
+    return meta;
+  }
+
+  function renderBomTplHint() {
+    const el = $("#bomTplHint");
+    if (!el) return;
+    const meta = state.bomTemplateMeta;
+    const base =
+      "「填入巨通订单表」每次都从你选的工作簿现读 BOM。改过套件行、配件或「最后一行行数」后重新选择该文件即可更新。";
+    if (!meta) {
+      el.textContent = base + "也可先点「更新 BOM 模板」核对划分。配件仅在 PDF 出现该客户物料号时输出。";
+      return;
+    }
+    const when = formatShanghai(meta.savedAt);
+    el.textContent =
+      base +
+      " 当前缓存：" +
+      (meta.fileName || "未命名") +
+      (when ? " · " + when : "") +
+      " · 公式套件 " +
+      meta.kitCount +
+      " 组（至第 " +
+      meta.lastKitRow +
+      " 行）· 单独配件 " +
+      meta.accessoryCount +
+      " 行（自第 " +
+      meta.accessoryFrom +
+      " 行）。";
+  }
+
+  async function loadBomTemplateFile(file) {
+    if (!window.XLSX || !window.BomOrderFill) throw new Error("未加载订单表模块");
+    const buf = await file.arrayBuffer();
+    const wb = XLSX.read(new Uint8Array(buf), { type: "array", cellFormula: true, bookVBA: true });
+    const raw = BomOrderFill.rawTemplateFromWorkbook(wb);
+    const meta = rememberBomTemplate(raw, file.name);
+    toast(
+      "已更新 BOM：" +
+        meta.kitCount +
+        " 组套件至第 " +
+        meta.lastKitRow +
+        " 行，配件自第 " +
+        meta.accessoryFrom +
+        " 行共 " +
+        meta.accessoryCount +
+        " 条"
+    );
+    return { wb, raw, meta };
+  }
+
   async function exportBomOrderFile(file) {
     if (!window.XLSX || !window.BomOrderFill) return toast("未加载订单表模块");
     const vis = visibleParents();
@@ -1700,6 +1795,9 @@
       wb = XLSX.read(new Uint8Array(buf), { type: "array", cellFormula: true, bookVBA: true });
       baseName = String(file.name || baseName).replace(/\.(xlsm|xlsx)$/i, "") + "-订单";
       const filled = BomOrderFill.fillWorkbook(wb, vis);
+      try {
+        rememberBomTemplate(BomOrderFill.rawTemplateFromWorkbook(wb), file.name);
+      } catch (e) {}
       const wantXlsm = /\.xlsm$/i.test(file.name) && wb.vbaraw;
       try {
         if (wantXlsm) XLSX.writeFile(wb, baseName + ".xlsm", { bookType: "xlsm", bookVBA: true });
@@ -1708,7 +1806,16 @@
         XLSX.writeFile(wb, baseName + ".xlsx");
       }
       const extra = filled.unmatched.length ? "；未匹配物料 " + filled.unmatched.length + " 条" : "";
-      toast("已写入「订单」" + filled.rowCount + " 行" + extra);
+      toast(
+        "已按当前 BOM（套件至第 " +
+          filled.accessoryFrom +
+          " 行之前，配件自第 " +
+          filled.accessoryFrom +
+          " 行）写入「订单」" +
+          filled.rowCount +
+          " 行" +
+          extra
+      );
       return;
     }
     const res = await fetch("data/jutong-bom-template.json");
@@ -1756,6 +1863,7 @@
     renderColumnProcessor();
     renderTable();
     renderExportMap();
+    renderBomTplHint();
   }
 
   function bind() {
@@ -1818,8 +1926,14 @@
     $("#btnCsv").addEventListener("click", exportCsv);
     $("#btnXlsx").addEventListener("click", exportXlsx);
     $("#btnJson").addEventListener("click", exportJson);
+    let bomPickMode = "fill";
     $("#btnBomOrder").addEventListener("click", () => {
       if (!visibleParents().length) return toast("没有可导出的行");
+      bomPickMode = "fill";
+      $("#bomXlsm").click();
+    });
+    $("#btnBomUpdate").addEventListener("click", () => {
+      bomPickMode = "update";
       $("#bomXlsm").click();
     });
     $("#bomXlsm").addEventListener("change", async (e) => {
@@ -1827,7 +1941,8 @@
       e.target.value = "";
       if (!file) return;
       try {
-        await exportBomOrderFile(file);
+        if (bomPickMode === "update") await loadBomTemplateFile(file);
+        else await exportBomOrderFile(file);
       } catch (err) {
         console.error(err);
         toast(err.message || String(err));

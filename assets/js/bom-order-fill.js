@@ -205,10 +205,33 @@
     return out;
   }
 
+  function headerCol(header, re, fallback) {
+    var row = header || [];
+    for (var i = 0; i < row.length; i++) {
+      if (re.test(String(row[i] || ""))) return i;
+    }
+    return fallback;
+  }
+
+  function detectAccessoryFrom(bomRows) {
+    var rows = bomRows || [];
+    if (rows.length < 2) return ACCESSORY_FROM;
+    var xCol = headerCol(rows[0], /最后一行/, COL.X);
+    var marker = firstNumber(cellVal(rows[1][xCol]));
+    if (marker >= 2) return marker + 1;
+    var sawFormula = false;
+    for (var i = 1; i < rows.length; i++) {
+      var t = cellVal(rows[i] && rows[i][COL.T]);
+      if (isFormula(t)) sawFormula = true;
+      else if (sawFormula && t !== null && t !== "") return i + 1;
+    }
+    return ACCESSORY_FROM;
+  }
+
   function parseTemplate(raw) {
     var bomRows = (raw && raw.bomRows) || [];
     if (!bomRows.length) throw new Error("BOM 表为空");
-    var accessoryFrom = Number(raw.accessoryFromRow || ACCESSORY_FROM);
+    var accessoryFrom = detectAccessoryFrom(bomRows) || Number(raw.accessoryFromRow) || ACCESSORY_FROM;
     var keywords = parseKeywords(raw.keywords);
     var header = (raw.orderHeader && raw.orderHeader.length ? raw.orderHeader : DEFAULT_ORDER_HEADER).slice();
     var body = bomRows.slice(1);
@@ -445,18 +468,36 @@
   }
 
   function templateFromWorkbook(wb) {
+    return parseTemplate(rawTemplateFromWorkbook(wb));
+  }
+
+  function rawTemplateFromWorkbook(wb) {
     var XLSX = global.XLSX;
     if (!wb || !XLSX) throw new Error("缺少工作簿");
     var bomWs = wb.Sheets["BOM"];
     if (!bomWs) throw new Error("工作簿没有 BOM 表");
     var orderWs = wb.Sheets["订单"];
     var kwWs = wb.Sheets["关键字"];
-    return parseTemplate({
-      bomRows: sheetToRows(bomWs),
+    var bomRows = sheetToRows(bomWs);
+    return {
+      bomRows: bomRows,
       keywords: sheetToRows(kwWs),
       orderHeader: orderWs ? sheetToRows(orderWs)[0] : DEFAULT_ORDER_HEADER,
-      accessoryFromRow: ACCESSORY_FROM,
-    });
+      accessoryFromRow: detectAccessoryFrom(bomRows),
+    };
+  }
+
+  function templateSummary(tpl) {
+    tpl = tpl && tpl.kits ? tpl : parseTemplate(tpl);
+    return {
+      kitCount: (tpl.kits || []).length,
+      kitMats: (tpl.kits || []).map(function (k) {
+        return k.customerMat;
+      }),
+      accessoryCount: (tpl.accessories || []).length,
+      accessoryFrom: tpl.accessoryFrom,
+      lastKitRow: tpl.accessoryFrom - 1,
+    };
   }
 
   function writeSheet(wb, name, aoa) {
@@ -469,6 +510,10 @@
   function fillWorkbook(wb, parents) {
     var tpl = templateFromWorkbook(wb);
     var filled = fillOrder(tpl, parents);
+    var sum = templateSummary(tpl);
+    filled.accessoryFrom = sum.accessoryFrom;
+    filled.kitCount = sum.kitCount;
+    filled.accessoryCount = sum.accessoryCount;
     writeSheet(wb, "订单", filled.aoa);
     writeSheet(wb, "识别表", recognizeAoa(parents));
     return filled;
@@ -477,9 +522,12 @@
   var api = {
     ACCESSORY_FROM: ACCESSORY_FROM,
     parseTemplate: parseTemplate,
+    detectAccessoryFrom: detectAccessoryFrom,
     fillOrder: fillOrder,
     fillWorkbook: fillWorkbook,
     templateFromWorkbook: templateFromWorkbook,
+    rawTemplateFromWorkbook: rawTemplateFromWorkbook,
+    templateSummary: templateSummary,
     materialsMatch: materialsMatch,
     shiftFormula: shiftFormula,
     recognizeAoa: recognizeAoa,

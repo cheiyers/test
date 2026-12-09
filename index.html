@@ -88,8 +88,9 @@
             <button class="secondary" id="btnCsv" type="button">导出 CSV</button>
             <button class="warn" id="btnJson" type="button">导出 JSON</button>
             <button class="secondary" id="btnBomOrder" type="button">填入巨通订单表</button>
+            <button class="ghost" id="btnBomUpdate" type="button">更新 BOM 模板</button>
             <input id="bomXlsm" type="file" accept=".xlsm,.xlsx,application/vnd.ms-excel.sheet.macroEnabled.12,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden />
-            <p class="hint" style="margin:8px 0 0">「填入巨通订单表」：选择巨通新国标工作簿，按<strong>客户物料号</strong>对照 BOM。第 2–30 行公式套件整块展开并填入井道尺寸；第 31 行以下仅当 PDF 出现该料号时输出，数量用订单数量。结果写回该文件的「订单」表后下载。</p>
+            <p class="hint" id="bomTplHint" style="margin:8px 0 0">「填入巨通订单表」每次都从你选的工作簿现读 BOM（含公式）。BOM 增删行或改「最后一行行数」后，再选一次文件即可；也可先点「更新 BOM 模板」核对套件/配件划分。配件仍仅在 PDF 出现该客户物料号时输出。</p>
           </div>
         </div>
       </div>

@@ -14,6 +14,16 @@ assert.strictEqual(tpl.kits[1].customerMat, "KM51872514V000");
 assert.strictEqual(tpl.kits[1].rows.length, 10);
 assert.strictEqual(tpl.accessories.length, 7);
 assert.strictEqual(tpl.accessoryFrom, 31);
+assert.strictEqual(F.detectAccessoryFrom(tplRaw.bomRows), 31);
+
+const moved = JSON.parse(JSON.stringify(tplRaw));
+moved.bomRows[1][23] = 20;
+moved.accessoryFromRow = 99;
+const movedTpl = F.parseTemplate(moved);
+assert.strictEqual(movedTpl.accessoryFrom, 21, "BOM X2 last kit row drives the split");
+assert.strictEqual(movedTpl.kits.length, 1);
+assert.ok(movedTpl.accessories.length > 7, "former car kit becomes accessories after the split");
+assert.strictEqual(F.templateSummary(movedTpl).lastKitRow, 20);
 
 assert.strictEqual(F.materialsMatch("KM51872511V000", "KM51872511V000"), true);
 assert.strictEqual(F.materialsMatch("km52235917v001", "KM52235917V001"), true);
