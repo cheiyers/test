@@ -160,6 +160,27 @@ assert.strictEqual(surgeOnly.rowCount, 1);
 assert.ok(String(surgeOnly.aoa[1][14]).indexOf("浪涌") >= 0);
 assert.strictEqual(surgeOnly.aoa[1][19], 2);
 
+const sameMatDiffProduct = F.fillOrder(tpl, [
+  {
+    doc,
+    item: {
+      pos: "51",
+      material: "GKGGC2298C",
+      qty: 1,
+      description: "浪涌保护器",
+    },
+  },
+]);
+assert.strictEqual(sameMatDiffProduct.rowCount, 1, "same customer mat picks the matching product");
+assert.ok(String(sameMatDiffProduct.aoa[1][15]).indexOf("浪涌") >= 0);
+
+const socketByName = F.accessoriesForItem(tpl, "GKGGC2298C", {
+  material: "GKGGC2298C",
+  description: "俄标分体式插座",
+});
+assert.strictEqual(socketByName.length, 1);
+assert.strictEqual(socketByName[0].productName, "俄标分体式插座");
+
 const kitOnce = F.fillOrder(tpl, [
   { doc, item: shaftItem },
   { doc, item: Object.assign({}, shaftItem, { pos: "11" }) },

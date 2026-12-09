@@ -192,6 +192,15 @@
         <span class="hint">工作簿在仓库 data/jutong-xinguobiao.xlsm。点开后按 BOM 表头自选识别列（含子件参数），再生成「订单」表，多张采购单一起展开。</span>
       </div>
       <p class="hint" id="bomTplHint">点「打开巨通新国标」读取内置 BOM。若网页拦了宏文件，会改走内置表；也可把原 xlsm 拖到下面。</p>
+      <div class="preset-box" id="jutongPresetBox">
+        <p class="hint" style="margin:8px 0 6px">巨通映射方案：行列对照会记在本机。点选切换，同名添加即更新。</p>
+        <div class="preset-list" id="jutongPresetList"></div>
+        <div class="actions" style="margin-top:8px">
+          <input id="jutongPresetName" type="text" placeholder="例如：井道照明 + 浪涌配件" />
+          <button class="secondary" id="jutongPresetAdd" type="button">保存方案</button>
+          <button class="ghost" id="jutongPresetUpdate" type="button">更新当前</button>
+        </div>
+      </div>
       <div class="actions" style="margin-bottom:10px">
         <button class="primary" id="btnJutongLoad" type="button">打开巨通新国标</button>
         <button class="secondary" id="btnJutongGen" type="button">生成订单表</button>
@@ -206,8 +215,11 @@
         <div>
           <h3>列映射</h3>
           <p class="hint">把识别字段或子件参数填进 BOM 输入列。T/V 等公式列保持模板公式。灯数量、井道尺寸等会进入公式计算。</p>
-          <label class="hint">对上的键
+          <label class="hint">对上的键（客户物料号）
             <select id="jutongMatchSource"></select>
+          </label>
+          <label class="hint">配件产品对照（同一料号不同产品时用描述/子件名称区分）
+            <select id="jutongProductSource"></select>
           </label>
           <div class="table-wrap">
             <table class="map-table" id="jutongColTable">
@@ -220,7 +232,7 @@
         </div>
         <div>
           <h3>行映射</h3>
-          <p class="hint">勾选要展开的公式套件与单独配件。配件仍仅当该采购单出现对应客户物料号时输出。</p>
+          <p class="hint">勾选要展开的公式套件与配件行。同一客户物料号下的不同产品会分行列出；生成时用订单描述/子件名称对照产品名称。</p>
           <div id="jutongRowBody" class="bom-desc-list"></div>
         </div>
       </div>

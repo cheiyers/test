@@ -262,7 +262,14 @@
       var cells = rowCells(body[i]);
       var o = cells[COL.O];
       if (excelRow >= accessoryFrom) {
-        accessories.push({ srcRow: excelRow, cells: cells, customerMat: String(o || "") });
+        accessories.push({
+          srcRow: excelRow,
+          cells: cells,
+          customerMat: String(o || ""),
+          productName: String(cells[COL.P] || ""),
+          specQ: String(cells[COL.Q] || ""),
+          specR: String(cells[COL.R] || ""),
+        });
         i += 1;
         continue;
       }
@@ -290,14 +297,120 @@
     return hits;
   }
 
-  function accessoriesForMaterial(template, poMat, poDesc) {
-    var exact = [];
-    var fuzzy = [];
-    (template.accessories || []).forEach(function (row) {
-      if (normMat(row.customerMat) === normMat(poMat)) exact.push(row);
-      else if (materialsMatch(poMat, row.customerMat, poDesc)) fuzzy.push(row);
+  function familyCode(mat) {
+    var n = normMat(mat);
+    var cut = n.search(/[-：:]/);
+    return cut > 0 ? n.slice(0, cut) : n;
+  }
+
+  function familyMatch(poMat, bomO) {
+    var a = normMat(poMat);
+    var b = normMat(bomO);
+    if (!a || !b) return false;
+    if (a === b) return true;
+    if (familyCode(a) === familyCode(b)) return true;
+    return b.indexOf(a) === 0 && /[-：:]/.test(b.slice(a.length, a.length + 1));
+  }
+
+  function compactText(s) {
+    return String(s || "")
+      .toLowerCase()
+      .replace(/\s+/g, "");
+  }
+
+  function productScore(row, blob) {
+    var hay = compactText(blob);
+    if (!hay) return 0;
+    var score = 0;
+    var fields = [row.productName, row.specQ, row.specR];
+    fields.forEach(function (field) {
+      var t = compactText(field);
+      if (t && hay.indexOf(t) >= 0) score += 4;
     });
-    return exact.length ? exact : fuzzy;
+    String(row.productName || "")
+      .split(/[/，,、\s]+/)
+      .forEach(function (tok) {
+        var t = compactText(tok);
+        if (t.length >= 2 && hay.indexOf(t) >= 0) score += 2;
+      });
+    var suffix = String(row.customerMat || "");
+    var cut = suffix.search(/[-：:]/);
+    if (cut > 0) {
+      var rest = compactText(suffix.slice(cut + 1));
+      if (rest.length >= 2 && hay.indexOf(rest) >= 0) score += 3;
+    }
+    return score;
+  }
+
+  function itemProductText(item, mapping, getValue, doc) {
+    var parts = [item && item.description, item && item.material];
+    ((item && item.specs) || []).forEach(function (s) {
+      parts.push(s.key, s.code, s.value);
+    });
+    ((item && item.bom) || []).forEach(function (b) {
+      parts.push(b.material, b.description);
+      var rf = b.remarkFields || {};
+      Object.keys(rf).forEach(function (k) {
+        parts.push(rf[k]);
+      });
+    });
+    if (mapping && mapping.productSource && typeof getValue === "function") {
+      parts.push(getValue({ doc: doc, item: item, kind: "parent" }, mapping.productSource));
+    }
+    return parts.filter(Boolean).join(" ");
+  }
+
+  function accessoriesForMaterial(template, poMat, poDesc) {
+    return accessoriesForItem(template, poMat, { description: poDesc || "", material: poMat }, null, null, null);
+  }
+
+  function accessoriesForItem(template, poMat, item, mapping, getValue, doc) {
+    var family = (template.accessories || []).filter(function (row) {
+      return familyMatch(poMat, row.customerMat);
+    });
+    if (!family.length) {
+      return (template.accessories || []).filter(function (row) {
+        return materialsMatch(poMat, row.customerMat, (item && item.description) || "");
+      });
+    }
+    var blob = itemProductText(item || {}, mapping, getValue, doc);
+    var ranked = family
+      .map(function (row) {
+        return { row: row, score: productScore(row, blob) };
+      })
+      .sort(function (a, b) {
+        return b.score - a.score;
+      });
+    var hits = ranked.filter(function (x) {
+      return x.score > 0;
+    });
+    if (hits.length) {
+      var top = hits[0].score;
+      return hits
+        .filter(function (x) {
+          return x.score === top || x.score >= 4;
+        })
+        .map(function (x) {
+          return x.row;
+        });
+    }
+    var exact = family.filter(function (row) {
+      return normMat(row.customerMat) === normMat(poMat);
+    });
+    if (exact.length) return exact;
+    return [];
+  }
+
+  function accessoryEnabled(mapping, row) {
+    if (!mapping) return true;
+    var key = String(row.srcRow);
+    if (mapping.accessoryRows && Object.prototype.hasOwnProperty.call(mapping.accessoryRows, key)) {
+      return !!mapping.accessoryRows[key];
+    }
+    if (mapping.accessories && Object.prototype.hasOwnProperty.call(mapping.accessories, row.customerMat)) {
+      return !!mapping.accessories[row.customerMat];
+    }
+    return true;
   }
 
   function poCell(po) {
@@ -387,18 +500,25 @@
       kits[kit.customerMat] = on;
     });
     var accessories = {};
+    var accessoryRows = {};
     (tpl.accessories || []).forEach(function (row) {
-      var on = true;
-      if (src.accessories && Object.prototype.hasOwnProperty.call(src.accessories, row.customerMat)) {
-        on = !!src.accessories[row.customerMat];
+      var rowOn = true;
+      var key = String(row.srcRow);
+      if (src.accessoryRows && Object.prototype.hasOwnProperty.call(src.accessoryRows, key)) {
+        rowOn = !!src.accessoryRows[key];
+      } else if (src.accessories && Object.prototype.hasOwnProperty.call(src.accessories, row.customerMat)) {
+        rowOn = !!src.accessories[row.customerMat];
       }
-      accessories[row.customerMat] = on;
+      accessoryRows[key] = rowOn;
+      accessories[row.customerMat] = rowOn;
     });
     return {
       matchSource: src.matchSource || "p:material",
+      productSource: src.productSource || "p:description",
       columns: columns,
       kits: kits,
       accessories: accessories,
+      accessoryRows: accessoryRows,
     };
   }
 
@@ -520,8 +640,8 @@
           });
           return;
         }
-        var accs = accessoriesForMaterial(tpl, mat, item.description || "").filter(function (acc) {
-          return mapping.accessories[acc.customerMat] !== false;
+        var accs = accessoriesForItem(tpl, mat, item, mapping, options.getValue, g.doc).filter(function (acc) {
+          return accessoryEnabled(mapping, acc);
         });
         if (accs.length) {
           accs.forEach(function (acc) {
@@ -664,6 +784,10 @@
     rawTemplateFromWorkbook: rawTemplateFromWorkbook,
     templateSummary: templateSummary,
     normalizeMapping: normalizeMapping,
+    accessoriesForItem: accessoriesForItem,
+    accessoriesForMaterial: accessoriesForMaterial,
+    familyCode: familyCode,
+    productScore: productScore,
     FILLABLE_LETTERS: FILLABLE_LETTERS,
     DEFAULT_COL_SOURCES: DEFAULT_COL_SOURCES,
     materialsMatch: materialsMatch,

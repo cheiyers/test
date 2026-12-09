@@ -86,6 +86,8 @@
     bomTemplateRaw: null,
     bomTemplateMeta: null,
     jutongMapping: null,
+    jutongPresets: [],
+    activeJutongPresetId: "",
     jutongWbBuffer: null,
     jutongWbName: "",
   };
@@ -168,7 +170,7 @@
     } catch (e) {}
     try {
       const mapRaw = localStorage.getItem(JUTONG_MAP_KEY);
-      if (mapRaw) state.jutongMapping = JSON.parse(mapRaw);
+      if (mapRaw) applyJutongPack(JSON.parse(mapRaw));
     } catch (e) {}
   }
 
@@ -1773,10 +1775,66 @@
       " 行）。";
   }
 
+  function jutongPresetUid() {
+    return "j" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  }
+
+  function snapshotJutongMapping() {
+    try {
+      return JSON.parse(JSON.stringify(state.jutongMapping || {}));
+    } catch (e) {
+      return state.jutongMapping || {};
+    }
+  }
+
+  function applyJutongPack(pack) {
+    if (!pack || typeof pack !== "object") return;
+    if (pack.mapping) state.jutongMapping = pack.mapping;
+    else if (!pack.presets) state.jutongMapping = pack;
+    if (Array.isArray(pack.presets)) state.jutongPresets = pack.presets;
+    if (typeof pack.activeId === "string") state.activeJutongPresetId = pack.activeId;
+  }
+
   function saveJutongMapping() {
     try {
-      localStorage.setItem(JUTONG_MAP_KEY, JSON.stringify(state.jutongMapping || {}));
+      localStorage.setItem(
+        JUTONG_MAP_KEY,
+        JSON.stringify({
+          mapping: state.jutongMapping || {},
+          presets: state.jutongPresets || [],
+          activeId: state.activeJutongPresetId || "",
+        })
+      );
     } catch (e) {}
+  }
+
+  function addJutongPreset(name) {
+    const trimmed = String(name || "").trim();
+    if (!trimmed) return { error: "empty" };
+    readJutongMappingFromForm();
+    const snap = snapshotJutongMapping();
+    const existing = state.jutongPresets.find((p) => p.name === trimmed);
+    if (existing) {
+      existing.mapping = snap;
+      state.activeJutongPresetId = existing.id;
+      saveJutongMapping();
+      return { id: existing.id, updated: true };
+    }
+    const item = { id: jutongPresetUid(), name: trimmed, mapping: snap };
+    state.jutongPresets.push(item);
+    state.activeJutongPresetId = item.id;
+    saveJutongMapping();
+    return { id: item.id, updated: false };
+  }
+
+  function applyJutongPreset(id) {
+    const item = state.jutongPresets.find((p) => p.id === id);
+    if (!item) return;
+    state.activeJutongPresetId = id;
+    const tpl = jutongTemplate();
+    state.jutongMapping = BomOrderFill.normalizeMapping(item.mapping || {}, tpl || { kits: [], accessories: [] });
+    saveJutongMapping();
+    renderJutongMaps();
   }
 
   function jutongTemplate() {
@@ -1798,6 +1856,27 @@
   function ensureJutongMapping(tpl) {
     state.jutongMapping = BomOrderFill.normalizeMapping(state.jutongMapping, tpl);
     return state.jutongMapping;
+  }
+
+  function renderJutongPresetList() {
+    const box = $("#jutongPresetList");
+    if (!box) return;
+    if (!state.jutongPresets.length) {
+      box.innerHTML = '<p class="muted">还没有保存的巨通方案</p>';
+      return;
+    }
+    const now = snapshotJutongMapping();
+    box.innerHTML = state.jutongPresets
+      .map((p) => {
+        const on = p.id === state.activeJutongPresetId;
+        const dirty =
+          on && JSON.stringify(p.mapping || {}) !== JSON.stringify(now) ? '<span class="dirty">已改</span>' : "";
+        return `<div class="preset-row${on ? " on" : ""}" data-jutong-preset="${escapeHtml(p.id)}">
+          <span class="name">${escapeHtml(p.name)}${dirty}</span>
+          <button type="button" data-jutong-preset-del="${escapeHtml(p.id)}">删除</button>
+        </div>`;
+      })
+      .join("");
   }
 
   function sourceSelectHtml(selected) {
@@ -1824,6 +1903,9 @@
     const mapping = ensureJutongMapping(tpl);
     const headers = tpl.header || [];
     matchSel.innerHTML = sourceSelectHtml(mapping.matchSource || "p:material");
+    const prodSel = $("#jutongProductSource");
+    if (prodSel) prodSel.innerHTML = sourceSelectHtml(mapping.productSource || "p:description");
+    renderJutongPresetList();
     colBody.innerHTML = BomOrderFill.FILLABLE_LETTERS.map((letter) => {
       const idx = letter.charCodeAt(0) - 65;
       const title = headers[idx] || letter;
@@ -1845,15 +1927,31 @@
         )}（BOM ${kit.rows[0].srcRow}–${last.srcRow} 行）</span></label>`;
       })
       .join("");
-    const accHtml = (tpl.accessories || [])
-      .map((acc) => {
-        const on = mapping.accessories[acc.customerMat] !== false;
-        const name = acc.cells[15] || acc.customerMat;
-        return `<label class="cat-row"><input type="checkbox" data-jutong-acc="${escapeHtml(
-          acc.customerMat
-        )}" ${on ? "checked" : ""}/> <span>配件 ${escapeHtml(acc.customerMat)} · ${escapeHtml(
-          String(name)
-        )}（第 ${acc.srcRow} 行）</span></label>`;
+    const groups = {};
+    (tpl.accessories || []).forEach((acc) => {
+      const fam = BomOrderFill.familyCode(acc.customerMat) || acc.customerMat;
+      if (!groups[fam]) groups[fam] = [];
+      groups[fam].push(acc);
+    });
+    const accHtml = Object.keys(groups)
+      .map((fam) => {
+        const rows = groups[fam];
+        const head =
+          rows.length > 1
+            ? `<p class="hint" style="margin:8px 0 4px">同一客户料号 ${escapeHtml(fam)}，按产品名称对照</p>`
+            : "";
+        const items = rows
+          .map((acc) => {
+            const on = mapping.accessoryRows
+              ? mapping.accessoryRows[String(acc.srcRow)] !== false
+              : mapping.accessories[acc.customerMat] !== false;
+            const name = acc.productName || acc.cells[15] || acc.customerMat;
+            return `<label class="cat-row"><input type="checkbox" data-jutong-acc-row="${acc.srcRow}" ${
+              on ? "checked" : ""
+            }/> <span>${escapeHtml(acc.customerMat)} · ${escapeHtml(String(name))}（第 ${acc.srcRow} 行）</span></label>`;
+          })
+          .join("");
+        return head + items;
       })
       .join("");
     rowBody.innerHTML = kitHtml + accHtml || '<p class="muted">BOM 没有可映射的行</p>';
@@ -1865,11 +1963,17 @@
     const mapping = ensureJutongMapping(tpl);
     const matchSel = $("#jutongMatchSource");
     if (matchSel) mapping.matchSource = matchSel.value || "p:material";
+    const prodSel = $("#jutongProductSource");
+    if (prodSel) mapping.productSource = prodSel.value || "p:description";
     document.querySelectorAll("[data-jutong-col]").forEach((el) => {
       mapping.columns[el.dataset.jutongCol] = el.value || "";
     });
     document.querySelectorAll("[data-jutong-kit]").forEach((el) => {
       mapping.kits[el.dataset.jutongKit] = el.checked;
+    });
+    document.querySelectorAll("[data-jutong-acc-row]").forEach((el) => {
+      const key = String(el.dataset.jutongAccRow);
+      mapping.accessoryRows[key] = el.checked;
     });
     document.querySelectorAll("[data-jutong-acc]").forEach((el) => {
       mapping.accessories[el.dataset.jutongAcc] = el.checked;
@@ -2122,14 +2226,55 @@
       });
       jutongDrop.addEventListener("click", () => $("#bomXlsm").click());
     }
+    $("#jutongPresetAdd").addEventListener("click", () => {
+      const name = ($("#jutongPresetName").value || "").trim();
+      const result = addJutongPreset(name);
+      if (result.error === "empty") return toast("请先输入方案名称");
+      $("#jutongPresetName").value = "";
+      renderJutongPresetList();
+      toast(result.updated ? "已更新方案「" + name + "」" : "已保存方案「" + name + "」");
+    });
+    $("#jutongPresetUpdate").addEventListener("click", () => {
+      if (!state.activeJutongPresetId) return toast("请先点选一个已保存的方案，或先保存");
+      const cur = state.jutongPresets.find((p) => p.id === state.activeJutongPresetId);
+      if (!cur) return toast("没有当前方案可更新");
+      const result = addJutongPreset(cur.name);
+      renderJutongPresetList();
+      toast("已更新方案「" + cur.name + "」");
+      return result;
+    });
+    $("#jutongPresetName").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        $("#jutongPresetAdd").click();
+      }
+    });
+    const presetBox = $("#jutongPresetList");
+    if (presetBox) {
+      presetBox.addEventListener("click", (e) => {
+        const del = e.target.closest("[data-jutong-preset-del]");
+        if (del) {
+          const id = del.getAttribute("data-jutong-preset-del");
+          state.jutongPresets = state.jutongPresets.filter((p) => p.id !== id);
+          if (state.activeJutongPresetId === id) state.activeJutongPresetId = "";
+          saveJutongMapping();
+          renderJutongPresetList();
+          return;
+        }
+        const row = e.target.closest("[data-jutong-preset]");
+        if (row) applyJutongPreset(row.getAttribute("data-jutong-preset"));
+      });
+    }
     const jutongPanel = $("#jutongPanel");
     if (jutongPanel) {
       jutongPanel.addEventListener("change", (e) => {
         if (
           e.target &&
           (e.target.id === "jutongMatchSource" ||
+            e.target.id === "jutongProductSource" ||
             e.target.getAttribute("data-jutong-col") ||
             e.target.getAttribute("data-jutong-kit") ||
+            e.target.getAttribute("data-jutong-acc-row") ||
             e.target.getAttribute("data-jutong-acc"))
         ) {
           readJutongMappingFromForm();
