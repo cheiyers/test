@@ -329,6 +329,32 @@
       .replace(/\s+/g, "");
   }
 
+  function isRemarkKey(s) {
+    return /备注/.test(String(s || ""));
+  }
+
+  function remarkText(item) {
+    var parts = [];
+    ((item && item.specs) || []).forEach(function (s) {
+      if (isRemarkKey(s && s.key) || isRemarkKey(s && s.code)) {
+        parts.push(s.key, s.code, s.value);
+      }
+    });
+    ((item && item.bom) || []).forEach(function (b) {
+      parts.push.apply(parts, b.remarks || []);
+      var rf = b.remarkFields || {};
+      Object.keys(rf).forEach(function (k) {
+        parts.push(rf[k]);
+      });
+    });
+    return parts.filter(Boolean).join(" ");
+  }
+
+  function containsProductName(row, hay) {
+    var name = compactText(row && row.productName);
+    return name.length >= 2 && compactText(hay).indexOf(name) >= 0;
+  }
+
   function productScore(row, blob) {
     var hay = compactText(blob);
     if (!hay) return 0;
@@ -353,8 +379,8 @@
     return score;
   }
 
-  function itemProductText(item, mapping, getValue, doc) {
-    var parts = [item && item.description, item && item.material];
+  function itemProductText(item, mapping, getValue, doc, extra) {
+    var parts = [item && item.description, item && item.material, remarkText(item), extra];
     ((item && item.specs) || []).forEach(function (s) {
       parts.push(s.key, s.code, s.value);
     });
@@ -375,7 +401,7 @@
     return accessoriesForItem(template, poMat, { description: poDesc || "", material: poMat }, null, null, null);
   }
 
-  function accessoriesForItem(template, poMat, item, mapping, getValue, doc) {
+  function accessoriesForItem(template, poMat, item, mapping, getValue, doc, extraText) {
     var family = (template.accessories || []).filter(function (row) {
       return familyMatch(poMat, row.customerMat);
     });
@@ -384,7 +410,21 @@
         return materialsMatch(poMat, row.customerMat, (item && item.description) || "");
       });
     }
-    var blob = itemProductText(item || {}, mapping, getValue, doc);
+    var extra = extraText;
+    if (extra == null && mapping && typeof mapping.exportProductText === "function") {
+      extra = mapping.exportProductText(item, doc);
+    }
+    extra = extra || "";
+    var remarkHay = compactText(remarkText(item) + " " + extra);
+    var remarkHits = family.filter(function (row) {
+      return containsProductName(row, remarkHay);
+    });
+    if (remarkHits.length) return remarkHits;
+    var blob = itemProductText(item || {}, mapping, getValue, doc, extra);
+    var nameHits = family.filter(function (row) {
+      return containsProductName(row, blob);
+    });
+    if (nameHits.length) return nameHits;
     var ranked = family
       .map(function (row) {
         return { row: row, score: productScore(row, blob) };
@@ -393,17 +433,12 @@
         return b.score - a.score;
       });
     var hits = ranked.filter(function (x) {
-      return x.score > 0;
+      return x.score > 0 && containsProductName(x.row, blob);
     });
     if (hits.length) {
-      var top = hits[0].score;
-      return hits
-        .filter(function (x) {
-          return x.score === top || x.score >= 4;
-        })
-        .map(function (x) {
-          return x.row;
-        });
+      return hits.map(function (x) {
+        return x.row;
+      });
     }
     var exact = family.filter(function (row) {
       return normMat(row.customerMat) === normMat(poMat);
@@ -498,14 +533,16 @@
     put("C", parseLooseDate(h.date || specFor(item, opts.keywords, "DA", ["日期"])));
     dest[COL.D] = isFormula(dest[COL.D]) ? dest[COL.D] : "=MONTH(C" + opts.destRow + ")";
     put("E", h.companyZh || h.buyerName || dest[COL.E] || "巨人通力电梯有限公司");
-    put("F", specs.H !== "" ? specs.H : dest[COL.F]);
-    put("G", specs.Q !== "" ? specs.Q : dest[COL.G]);
-    put("H", specs.PH !== "" ? specs.PH : dest[COL.H]);
-    put("I", specs.I !== "" ? specs.I : dest[COL.I]);
-    put("J", specs.J !== "" ? specs.J : dest[COL.J]);
-    put("K", specs.TR !== "" ? specs.TR : dest[COL.K]);
-    put("L", specs.PL !== "" ? specs.PL : dest[COL.L]);
-    put("M", specs.M !== "" && specs.M != null ? specs.M : dest[COL.M]);
+    if (opts.fillKitSpecs) {
+      put("F", specs.H !== "" ? specs.H : dest[COL.F]);
+      put("G", specs.Q !== "" ? specs.Q : dest[COL.G]);
+      put("H", specs.PH !== "" ? specs.PH : dest[COL.H]);
+      put("I", specs.I !== "" ? specs.I : dest[COL.I]);
+      put("J", specs.J !== "" ? specs.J : dest[COL.J]);
+      put("K", specs.TR !== "" ? specs.TR : dest[COL.K]);
+      put("L", specs.PL !== "" ? specs.PL : dest[COL.L]);
+      put("M", specs.M !== "" && specs.M != null ? specs.M : dest[COL.M]);
+    }
     put("Y", parseLooseDate(item.arrDate || item.reqShippingDate || ""));
     put("W", opts.recogPrice != null ? opts.recogPrice : null);
     put("X", opts.recogAmount != null ? opts.recogAmount : null);
@@ -605,6 +642,7 @@
         mapping: options.mapping,
         getValue: options.getValue,
         material: kit.customerMat,
+        fillKitSpecs: true,
       });
       while (cells.length < 25) cells.push(null);
       cells[COL.W] = idx === 0 ? firstPrice.price : null;
@@ -641,6 +679,7 @@
       mapping: options.mapping,
       getValue: options.getValue,
       material: acc.customerMat,
+      fillKitSpecs: false,
     });
     cells[COL.W] = item.price != null ? firstNumber(item.price) : item.price;
     cells[COL.X] = item.amount != null ? firstNumber(item.amount) : item.amount;
@@ -652,41 +691,47 @@
     options = options || {};
     var tpl = template.kits ? template : parseTemplate(template);
     var mapping = normalizeMapping(options.mapping, tpl);
+    mapping.exportProductText = options.exportProductText;
     var ctx = { mapping: mapping, getValue: options.getValue };
     var groups = groupByPo(parents);
     var outRows = [];
     var unmatched = [];
-    var usedKit = {};
     groups.forEach(function (g) {
       var poKey = g.po;
       var kitEmitted = {};
-      g.items.forEach(function (item) {
-        var mat = itemMatchKey(item, g.doc, mapping, options.getValue);
-        var kits = kitForMaterial(tpl, mat).filter(function (kit) {
+      function itemMat(item) {
+        return itemMatchKey(item, g.doc, mapping, options.getValue);
+      }
+      function kitsFor(item) {
+        return kitForMaterial(tpl, itemMat(item)).filter(function (kit) {
           return mapping.kits[kit.customerMat] !== false;
         });
-        if (kits.length) {
-          kits.forEach(function (kit) {
-            var mark = poKey + "||" + kit.customerMat;
-            if (kitEmitted[mark]) return;
-            kitEmitted[mark] = true;
-            usedKit[mark] = true;
-            emitKit(
-              outRows,
-              kit,
-              item,
-              g.doc,
-              tpl,
-              {
-                price: firstNumber(item.price),
-                amount: firstNumber(item.amount),
-              },
-              ctx
-            );
-          });
-          return;
-        }
-        var accs = accessoriesForItem(tpl, mat, item, mapping, options.getValue, g.doc).filter(function (acc) {
+      }
+      g.items.forEach(function (item) {
+        kitsFor(item).forEach(function (kit) {
+          var mark = poKey + "||" + kit.customerMat;
+          if (kitEmitted[mark]) return;
+          kitEmitted[mark] = true;
+          emitKit(
+            outRows,
+            kit,
+            item,
+            g.doc,
+            tpl,
+            {
+              price: firstNumber(item.price),
+              amount: firstNumber(item.amount),
+            },
+            ctx
+          );
+        });
+      });
+      g.items.forEach(function (item) {
+        if (kitsFor(item).length) return;
+        var mat = itemMat(item);
+        var extra =
+          typeof options.exportProductText === "function" ? options.exportProductText(item, g.doc) : "";
+        var accs = accessoriesForItem(tpl, mat, item, mapping, options.getValue, g.doc, extra).filter(function (acc) {
           return accessoryEnabled(mapping, acc);
         });
         if (accs.length) {
@@ -862,6 +907,8 @@
     accessoriesForMaterial: accessoriesForMaterial,
     familyCode: familyCode,
     productScore: productScore,
+    remarkText: remarkText,
+    containsProductName: containsProductName,
     FILLABLE_LETTERS: FILLABLE_LETTERS,
     SHARED_LETTERS: SHARED_LETTERS,
     KIT_SPEC_LETTERS: KIT_SPEC_LETTERS,

@@ -62,6 +62,7 @@
     { re: /^(pos|行号|项目|项目行号)$/, key: "p:pos" },
     { re: /物料编码|物料号|料号|物料|material/, key: "p:material" },
     { re: /物料描述|描述|品名|名称|description/, key: "p:description" },
+    { re: /备注栏|备注/, key: "p:remarks" },
     { re: /到货/, key: "p:arrDate" },
     { re: /数量|qty/, key: "p:qty" },
     { re: /单价|价格|price/, key: "p:price" },

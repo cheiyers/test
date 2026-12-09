@@ -181,6 +181,84 @@ const socketByName = F.accessoriesForItem(tpl, "GKGGC2298C", {
 assert.strictEqual(socketByName.length, 1);
 assert.strictEqual(socketByName[0].productName, "俄标分体式插座");
 
+const po4802187449 = {
+  file: "PO Number 4802187449.pdf",
+  header: { poNumber: "4802187449", date: "08.12.2026", companyZh: "巨人通力电梯有限公司" },
+};
+const switchItem = {
+  pos: "10",
+  material: "KM52235917V003",
+  qty: 1,
+  unit: "PC",
+  price: "54.91",
+  amount: "54.91",
+  description: "隔离开关盒,TGH1N-125 3P/63A PG19",
+  specs: [],
+};
+const shaftFromPo = Object.assign({}, shaftItem, {
+  pos: "20",
+  material: "KM51872511V000",
+  qty: 1,
+  price: "291.57",
+  amount: "291.57",
+  description: "井道照明,HN205407",
+  specs: shaftItem.specs.concat([{ key: "LED灯总数量 [PC]", value: "5.0" }]),
+});
+const carFromPo = Object.assign({}, carItem, {
+  pos: "30",
+  material: "KM51872514V000",
+  qty: 1,
+  price: "100.80",
+  amount: "100.80",
+  description: "轿顶照明,HN205407 2",
+});
+const spotlightItem = {
+  pos: "40",
+  material: "GKGGC2298C",
+  qty: 1,
+  unit: "PC",
+  price: "55.00",
+  amount: "55.00",
+  description: "装箱车间部件",
+  specs: [
+    { key: "备注栏01", value: "【井道顶部射灯（海联型号：ZD" },
+    { key: "备注栏02", value: "L3020-LED50）】" },
+  ],
+};
+const poFilled = F.fillOrder(tpl, [
+  { doc: po4802187449, item: switchItem },
+  { doc: po4802187449, item: shaftFromPo },
+  { doc: po4802187449, item: carFromPo },
+  { doc: po4802187449, item: spotlightItem },
+]);
+assert.strictEqual(poFilled.unmatched.length, 0);
+assert.strictEqual(poFilled.rowCount, 19 + 10 + 2, "kits then two accessories");
+assert.strictEqual(poFilled.aoa[1][14], "KM51872511V000", "kits stay above accessories");
+assert.strictEqual(poFilled.aoa[20][14], "KM51872514V000");
+const switchRow = poFilled.aoa[30];
+assert.strictEqual(switchRow[14], "KM52235917V003");
+assert.strictEqual(switchRow[15], "隔离开关盒 带膨胀管螺钉");
+assert.strictEqual(switchRow[19], 1, "accessory qty is PO qty");
+assert.strictEqual(switchRow[12], 2, "non-kit does not copy 1 into 井道照明灯/轿顶照明灯");
+assert.strictEqual(poFilled.aoa[31][14], "GKGGC2298C-井道顶部射灯");
+assert.strictEqual(poFilled.aoa[31][15], "井道顶部射灯");
+
+const lampHits = F.accessoriesForItem(tpl, "GKGGC2298C", spotlightItem);
+assert.strictEqual(lampHits.length, 1);
+assert.strictEqual(lampHits[0].productName, "井道顶部射灯");
+
+const mappedRemarkHits = F.accessoriesForItem(
+  tpl,
+  "GKGGC2298C",
+  { material: "GKGGC2298C", description: "装箱车间部件", specs: [] },
+  null,
+  null,
+  null,
+  "井道顶部射灯 ZDL3020"
+);
+assert.strictEqual(mappedRemarkHits.length, 1);
+assert.strictEqual(mappedRemarkHits[0].productName, "井道顶部射灯");
+
 const kitOnce = F.fillOrder(tpl, [
   { doc, item: shaftItem },
   { doc, item: Object.assign({}, shaftItem, { pos: "11" }) },

@@ -218,7 +218,7 @@
           <label class="hint">对上的键（客户物料号）
             <select id="jutongMatchSource"></select>
           </label>
-          <label class="hint">配件产品对照（同一料号不同产品时用描述/子件名称区分）
+          <label class="hint">配件产品对照（同一料号时优先看备注栏是否包含 BOM 产品名称；也可选下方「订单结果映射」里的列）
             <select id="jutongProductSource"></select>
           </label>
           <div class="table-wrap">
@@ -232,7 +232,7 @@
         </div>
         <div>
           <h3>行映射</h3>
-          <p class="hint">勾选要展开的公式套件与配件行。同一客户物料号下的不同产品会分行列出；生成时用订单描述/子件名称对照产品名称。</p>
+          <p class="hint">勾选要展开的公式套件与配件行。生成时套件在上、非套件在下。同一客户物料号用备注栏（或订单结果映射里的备注列）是否包含表格产品名称来判定。</p>
           <div id="jutongRowBody" class="bom-desc-list"></div>
         </div>
       </div>

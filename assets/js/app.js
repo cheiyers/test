@@ -13,6 +13,7 @@
     { id: "pos", label: "Pos" },
     { id: "material", label: "\u7269\u6599" },
     { id: "description", label: "\u63cf\u8ff0" },
+    { id: "remarks", label: "\u5907\u6ce8\u680f" },
     { id: "arrDate", label: "\u5230\u8d27\u65e5" },
     { id: "qty", label: "\u6570\u91cf" },
     { id: "price", label: "\u5355\u4ef7" },
@@ -43,6 +44,7 @@
     "pos",
     "material",
     "description",
+    "remarks",
     "arrDate",
     "qty",
     "price",
@@ -343,6 +345,13 @@
         return item.material || "";
       case "description":
         return item.description || "";
+      case "remarks": {
+        const specs = item.specs || [];
+        return specs
+          .filter((s) => /备注/.test(String((s && s.key) || "") + String((s && s.code) || "")))
+          .map((s) => [s.value, s.code].filter(Boolean).join(" "))
+          .join("");
+      }
       case "arrDate":
         return item.arrDate || "";
       case "qty":
@@ -2094,7 +2103,29 @@
     if (!state.bomTemplateRaw && !state.jutongWbBuffer) {
       await openBundledJutong();
     }
-    const opts = { mapping: state.jutongMapping, getValue: mappedGetValue };
+    const opts = {
+      mapping: state.jutongMapping,
+      getValue: mappedGetValue,
+      exportProductText: function (item, doc) {
+        if (!window.ExportMap || !ExportMap.hasMapping(state.exportMap)) {
+          return parentValue(doc, item, "remarks");
+        }
+        try {
+          const mapped = ExportMap.mappedObjects(
+            [{ doc: doc, item: item, kind: "parent" }],
+            state.exportMap.columns,
+            mappedGetValue
+          )[0];
+          if (!mapped) return parentValue(doc, item, "remarks");
+          const keys = Object.keys(mapped);
+          const remarkCols = keys.filter((k) => /备注/.test(k)).map((k) => mapped[k]);
+          const rest = keys.map((k) => mapped[k]);
+          return remarkCols.concat(rest).concat(parentValue(doc, item, "remarks")).filter(Boolean).join(" ");
+        } catch (e) {
+          return parentValue(doc, item, "remarks");
+        }
+      },
+    };
     let filled;
     let wb;
     if (state.jutongWbBuffer) {
