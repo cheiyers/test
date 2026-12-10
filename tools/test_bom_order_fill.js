@@ -15,6 +15,10 @@ assert.strictEqual(tpl.kits[1].rows.length, 10);
 assert.strictEqual(tpl.accessories.length, 7);
 assert.strictEqual(tpl.accessoryFrom, 31);
 assert.strictEqual(F.detectAccessoryFrom(tplRaw.bomRows), 31);
+assert.deepStrictEqual(tpl.extraLetters || [], []);
+assert.strictEqual(F.colLetter(25), "Z");
+assert.strictEqual(F.colIndex("Z"), 25);
+assert.strictEqual(F.colLetter(26), "AA");
 
 const moved = JSON.parse(JSON.stringify(tplRaw));
 moved.bomRows[1][23] = 20;
@@ -356,5 +360,22 @@ const kitTotal = F.fillOrder(tpl, [{ doc: totalDoc, item: shaftItem }], {
 assert.strictEqual(kitTotal.aoa[1][23], 502.28, "kit 识别金额 keeps 合计价格");
 assert.strictEqual(kitTotal.aoa[2][23], 502.28, "kit child rows keep mapped 合计价格");
 assert.strictEqual(kitTotal.aoa[1][22], 264.36);
+
+const extraRaw = JSON.parse(JSON.stringify(tplRaw));
+extraRaw.bomRows.forEach(function (row, i) {
+  row.push(i === 0 ? "项目备注" : "模板备注");
+});
+const extraTpl = F.parseTemplate(extraRaw);
+assert.deepStrictEqual(extraTpl.extraLetters, ["Z"]);
+assert.strictEqual(extraTpl.header[25], "项目备注");
+const extraFilled = F.fillOrder(extraTpl, [{ doc, item: sockItem }], {
+  mapping: { columns: { Z: "p:description" } },
+  getValue: function (row, src) {
+    if (src === "p:description") return row.item.description;
+    return "";
+  },
+});
+assert.strictEqual(extraFilled.aoa[0][25], "项目备注");
+assert.strictEqual(extraFilled.aoa[1][25], "俄标分体式插座");
 
 console.log("test_bom_order_fill.js ok");

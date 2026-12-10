@@ -1949,8 +1949,22 @@
         )}（数量 T 用 BOM 公式，本表只填前面的判断列）</td></tr>${rows}`;
       })
       .join("");
+    const extraRows = (tpl.extraLetters || [])
+      .map((letter) => {
+        const idx = BomOrderFill.colIndex(letter);
+        const title = headers[idx] || letter;
+        return `<tr>
+          <td class="mono">${letter}</td>
+          <td>${escapeHtml(title)}</td>
+          <td><select data-jutong-col="${letter}">${sourceSelectHtml(mapping.columns[letter] || "")}</select></td>
+        </tr>`;
+      })
+      .join("");
+    const extraBlock = extraRows
+      ? `<tr class="jutong-mat-head"><td colspan="3">BOM 新增列（上传表里多出来的列）</td></tr>${extraRows}`
+      : "";
     colBody.innerHTML =
-      `<tr class="jutong-mat-head"><td colspan="3">各订单共用列</td></tr>${sharedRows}${kitMaps}`;
+      `<tr class="jutong-mat-head"><td colspan="3">各订单共用列</td></tr>${sharedRows}${extraBlock}${kitMaps}`;
     const kitHtml = (tpl.kits || [])
       .map((kit) => {
         const on = mapping.kits[kit.customerMat] !== false;

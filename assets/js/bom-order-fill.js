@@ -46,7 +46,66 @@
   var SHARED_LETTERS = ["A", "B", "C", "E", "W", "X", "Y"];
   var KIT_SPEC_LETTERS = ["F", "G", "H", "I", "J", "K", "L", "M"];
   var FILLABLE_LETTERS = SHARED_LETTERS.concat(KIT_SPEC_LETTERS);
+  var SKIP_MAP_LETTERS = { D: 1, N: 1, O: 1, P: 1, Q: 1, R: 1, S: 1, T: 1, U: 1, V: 1 };
   var NUMERIC_LETTERS = { F: 1, G: 1, H: 1, I: 1, J: 1, M: 1, T: 1, W: 1, X: 1 };
+
+  function colLetter(idx) {
+    var s = "";
+    var x = Number(idx) + 1;
+    if (!(x > 0)) return "";
+    while (x > 0) {
+      var r = (x - 1) % 26;
+      s = String.fromCharCode(65 + r) + s;
+      x = Math.floor((x - 1) / 26);
+    }
+    return s;
+  }
+
+  function colIndex(letter) {
+    if (COL[letter] != null) return COL[letter];
+    var s = String(letter || "").toUpperCase();
+    var n = 0;
+    for (var i = 0; i < s.length; i++) {
+      var code = s.charCodeAt(i);
+      if (code < 65 || code > 90) return -1;
+      n = n * 26 + (code - 64);
+    }
+    return n - 1;
+  }
+
+  function mergeHeaders(orderHeader, bomHeader) {
+    var order = orderHeader && orderHeader.length ? orderHeader : DEFAULT_ORDER_HEADER;
+    var bom = bomHeader || [];
+    var n = Math.max(order.length, bom.length, DEFAULT_ORDER_HEADER.length);
+    var out = [];
+    for (var i = 0; i < n; i++) {
+      var ot = order[i] != null && String(order[i]).trim() !== "" ? order[i] : "";
+      var bt = bom[i] != null && String(bom[i]).trim() !== "" ? bom[i] : "";
+      if (i < DEFAULT_ORDER_HEADER.length) out[i] = ot || DEFAULT_ORDER_HEADER[i] || bt;
+      else out[i] = bt || ot;
+    }
+    return out;
+  }
+
+  function extraMapLetters(header) {
+    var shown = {};
+    SHARED_LETTERS.concat(KIT_SPEC_LETTERS).forEach(function (l) {
+      shown[l] = 1;
+    });
+    var out = [];
+    (header || []).forEach(function (title, i) {
+      var letter = colLetter(i);
+      if (!letter || shown[letter] || SKIP_MAP_LETTERS[letter]) return;
+      var t = String(title == null ? "" : title).trim();
+      if (!t || /最后一行|中间一行/.test(t)) return;
+      out.push(letter);
+    });
+    return out;
+  }
+
+  function looksNumericHeader(title) {
+    return /金额|价格|合计|数量|高\[|宽|深|载重/.test(String(title || ""));
+  }
   var DEFAULT_COL_SOURCES = {
     A: "p:po",
     B: "p:salesOrderRef",
@@ -263,14 +322,16 @@
     if (!bomRows.length) throw new Error("BOM 表为空");
     var accessoryFrom = detectAccessoryFrom(bomRows) || Number(raw.accessoryFromRow) || ACCESSORY_FROM;
     var keywords = parseKeywords(raw.keywords);
-    var header = (raw.orderHeader && raw.orderHeader.length ? raw.orderHeader : DEFAULT_ORDER_HEADER).slice();
+    var header = mergeHeaders(raw.orderHeader, bomRows[0]);
+    var width = header.length;
+    var extraLetters = extraMapLetters(header);
     var body = bomRows.slice(1);
     var kits = [];
     var accessories = [];
     var i = 0;
     while (i < body.length) {
       var excelRow = i + 2;
-      var cells = rowCells(body[i]);
+      var cells = rowCells(body[i], width);
       var o = cells[COL.O];
       if (excelRow >= accessoryFrom) {
         accessories.push({
@@ -288,7 +349,7 @@
       while (i < body.length) {
         var r = i + 2;
         if (r >= accessoryFrom) break;
-        var c = rowCells(body[i]);
+        var c = rowCells(body[i], width);
         if (String(c[COL.O] || "") !== String(o || "")) break;
         block.push({ srcRow: r, cells: c });
         i += 1;
@@ -297,7 +358,14 @@
         kits.push({ customerMat: String(o), rows: block });
       }
     }
-    return { header: header, kits: kits, accessories: accessories, keywords: keywords, accessoryFrom: accessoryFrom };
+    return {
+      header: header,
+      kits: kits,
+      accessories: accessories,
+      keywords: keywords,
+      accessoryFrom: accessoryFrom,
+      extraLetters: extraLetters,
+    };
   }
 
   function kitForMaterial(template, poMat) {
@@ -541,9 +609,12 @@
     var getValue = opts.getValue;
     var material = opts.material || "";
     function put(letter, fallback) {
-      var idx = COL[letter];
+      var idx = colIndex(letter);
+      if (idx < 0) return;
+      var title = opts.header && opts.header[idx];
+      var asNumber = !!NUMERIC_LETTERS[letter] || looksNumericHeader(title);
       if (mappingHas(mapping, letter, material) && typeof getValue === "function") {
-        dest[idx] = mappedValue(item, doc, mapping, letter, getValue, !!NUMERIC_LETTERS[letter], material);
+        dest[idx] = mappedValue(item, doc, mapping, letter, getValue, asNumber, material);
         return;
       }
       dest[idx] = fallback;
@@ -566,13 +637,17 @@
     put("Y", parseLooseDate(item.arrDate || item.reqShippingDate || ""));
     put("W", opts.recogPrice != null ? opts.recogPrice : null);
     put("X", opts.recogAmount != null ? opts.recogAmount : null);
+    (opts.extraLetters || []).forEach(function (letter) {
+      var idx = colIndex(letter);
+      put(letter, idx >= 0 ? dest[idx] : "");
+    });
   }
 
   function normalizeMapping(raw, template) {
     var tpl = template && template.kits ? template : parseTemplate(template || { bomRows: [] });
     var src = raw && typeof raw === "object" ? raw : {};
     var columns = {};
-    SHARED_LETTERS.forEach(function (letter) {
+    SHARED_LETTERS.concat(tpl.extraLetters || []).forEach(function (letter) {
       if (src.columns && src.columns[letter] != null) columns[letter] = String(src.columns[letter] || "");
       else columns[letter] = DEFAULT_COL_SOURCES[letter] || "";
     });
@@ -653,6 +728,10 @@
       cells[COL.D] = shiftFormula(cells[COL.D], rowDelta) || "=MONTH(C" + destRow + ")";
       var v = cells[COL.V];
       cells[COL.V] = isFormula(v) ? shiftFormula(v, rowDelta) : "=U" + destRow + "*T" + destRow;
+      (template.extraLetters || []).forEach(function (letter) {
+        var ei = colIndex(letter);
+        if (ei >= 0 && isFormula(cells[ei])) cells[ei] = shiftFormula(cells[ei], rowDelta);
+      });
       overlayHeader(cells, item, doc, specs, {
         po: (doc.header && doc.header.poNumber) || "",
         destRow: destRow,
@@ -663,8 +742,10 @@
         getValue: options.getValue,
         material: kit.customerMat,
         fillKitSpecs: true,
+        extraLetters: template.extraLetters,
+        header: template.header,
       });
-      while (cells.length < 25) cells.push(null);
+      while (cells.length < (template.header || []).length) cells.push(null);
       writeRecognizedWX(cells, {
         mapping: options.mapping,
         material: kit.customerMat,
@@ -705,8 +786,10 @@
       getValue: options.getValue,
       material: acc.customerMat,
       fillKitSpecs: false,
+      extraLetters: template.extraLetters,
+      header: template.header,
     });
-    while (cells.length < 25) cells.push(null);
+    while (cells.length < (template.header || []).length) cells.push(null);
     writeRecognizedWX(cells, {
       mapping: options.mapping,
       material: acc.customerMat,
@@ -948,6 +1031,9 @@
     shiftFormula: shiftFormula,
     recognizeAoa: recognizeAoa,
     DEFAULT_KEYWORDS: DEFAULT_KEYWORDS,
+    colLetter: colLetter,
+    colIndex: colIndex,
+    extraMapLetters: extraMapLetters,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   global.BomOrderFill = api;
