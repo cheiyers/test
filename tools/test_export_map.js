@@ -8,9 +8,11 @@ const sources = [
   { key: "p:purchaseOrderNo", label: "采购订单号" },
   { key: "p:material", label: "物料" },
   { key: "p:description", label: "描述" },
+  { key: "p:remarks", label: "备注栏" },
   { key: "p:qty", label: "数量" },
   { key: "p:price", label: "单价" },
   { key: "p:amount", label: "金额" },
+  { key: "p:totalAmount", label: "合计价格" },
   { key: "p:projectRef", label: "项目号" },
   { key: "k:Wire Length", label: "Wire Length" },
 ];
@@ -18,10 +20,15 @@ const sources = [
 assert.strictEqual(M.guessSource("物料编码", sources), "p:material");
 assert.strictEqual(M.guessSource("品名", sources), "p:description");
 assert.strictEqual(M.guessSource("数量", sources), "p:qty");
+assert.strictEqual(M.guessSource("金额", sources), "p:amount");
+assert.strictEqual(M.guessSource("合计价格", sources), "p:totalAmount");
+assert.strictEqual(M.guessSource("总金额", sources), "p:totalAmount");
 assert.strictEqual(M.guessSource("采购订单号", sources), "p:purchaseOrderNo");
 assert.strictEqual(M.guessSource("PO", sources), "p:po");
 assert.strictEqual(M.guessSource("Wire Length", sources), "k:Wire Length");
 assert.strictEqual(M.guessSource("未知列", sources), "");
+assert.strictEqual(M.guessSource("备注栏", sources), "p:remarks");
+assert.strictEqual(M.guessSource("备注栏01", sources), "p:remarks");
 
 const parsed = M.parseTemplateAoa([
   ["出货清单", "", ""],

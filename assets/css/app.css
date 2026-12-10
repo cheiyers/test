@@ -347,8 +347,24 @@ th.col-th.active { box-shadow: inset 0 -3px 0 var(--gold); }
   background: var(--gold); color: #1b1408; border-radius: 999px; font-size: 11px; font-weight: 700;
 }
 td.changed { background: #fff6d9; }
+#jutongMaps {
+  display: grid;
+  grid-template-columns: 1.2fr 0.8fr;
+  gap: 16px;
+  align-items: start;
+}
+#jutongMaps h3 { margin: 0 0 6px; font-size: 13px; color: var(--navy); }
+#jutongMatchSource { margin: 0 0 8px; max-width: 280px; }
+#jutongColTable select { min-width: 180px; }
+#jutongColTable tr.jutong-mat-head td {
+  background: #eef3ea;
+  font-weight: 600;
+  color: var(--navy);
+  padding-top: 10px;
+}
 @media (max-width: 1100px) {
   .colproc, .step-grid { grid-template-columns: 1fr; }
+  #jutongMaps { grid-template-columns: 1fr; }
 }
 @media (max-width: 1100px) {
   .choose-grid { grid-template-columns: 1fr; }

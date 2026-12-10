@@ -48,7 +48,7 @@
           </p>
           <p class="notes">
             <b>1. 抬头</b>：PO / 采购单号、采购订单号、供应商、买方、送货地址、订单日期、账期、币种、总金额。<br/>
-            <b>2. 订单行（主识别对象）</b>：行号 / 物料号（可空） / 到货日 / 数量 / 单价 / 金额 / 中英文描述 / Sales order ref. / Project ref. / 发货说明。<br/>
+            <b>2. 订单行（主识别对象）</b>：行号 / 物料号（可空） / 到货日 / 数量 / 单价 / 金额 / 合计价格（整单总金额） / 中英文描述 / Sales order ref. / Project ref. / 发货说明。<br/>
             <b>3. 行内规格</b>：例如轿厢尺寸、吊顶材料、额定载重、Wire Length，左右分栏。<br/>
             <b>4. BOM 子件</b>：<code>.1 0010 KM……</code> 下层零件，以及子件下方的 Remarks line（A/B/C/D 等行信息）。<br/>
             <b>5. 页脚条款</b>与签核栏每页重复，不作为订单行。
@@ -87,6 +87,7 @@
             <button class="primary" id="btnXlsx" type="button">导出 Excel</button>
             <button class="secondary" id="btnCsv" type="button">导出 CSV</button>
             <button class="warn" id="btnJson" type="button">导出 JSON</button>
+            <button class="secondary" id="btnJutongOpen" type="button">巨通新国标</button>
           </div>
         </div>
       </div>
@@ -185,6 +186,57 @@
         </div>
       </div>
     </section>
+    <section class="panel" id="jutongPanel">
+      <div class="panel-head">
+        <h2>巨通新国标</h2>
+        <span class="hint">工作簿在仓库 data/jutong-xinguobiao.xlsm。点开后按 BOM 表头自选识别列（含子件参数），再生成「订单」表，多张采购单一起展开。</span>
+      </div>
+      <p class="hint" id="bomTplHint">点「打开巨通新国标」读取内置 BOM。若网页拦了宏文件，会改走内置表；也可把原 xlsm 拖到下面。</p>
+      <div class="preset-box" id="jutongPresetBox">
+        <p class="hint" style="margin:8px 0 6px">巨通映射方案：行列对照会记在本机。点选切换，同名添加即更新。</p>
+        <div class="preset-list" id="jutongPresetList"></div>
+        <div class="actions" style="margin-top:8px">
+          <input id="jutongPresetName" type="text" placeholder="例如：井道照明 + 浪涌配件" />
+          <button class="secondary" id="jutongPresetAdd" type="button">保存方案</button>
+          <button class="ghost" id="jutongPresetUpdate" type="button">更新当前</button>
+        </div>
+      </div>
+      <div class="actions" style="margin-bottom:10px">
+        <button class="primary" id="btnJutongLoad" type="button">打开巨通新国标</button>
+        <button class="secondary" id="btnJutongGen" type="button">生成订单表</button>
+        <button class="ghost" id="btnBomUpdate" type="button">选择本地工作簿</button>
+        <input id="bomXlsm" type="file" accept=".xlsm,.xlsx,.json,application/json,application/vnd.ms-excel.sheet.macroEnabled.12,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden />
+      </div>
+      <div class="dropzone map-drop" id="jutongDrop">
+        <strong>打不开内置文件时，把巨通新国标 .xlsx / .xlsm 拖到这里</strong>
+        <span>浏览器会读取其中的 BOM 表，不上传到服务器。</span>
+      </div>
+      <div id="jutongMaps">
+        <div>
+          <h3>列映射</h3>
+          <p class="hint">数量 T、金额 V 保留 BOM 公式，由 Excel 按前面列自己算。井道照明与轿顶照明的 F–M 按物料分别映射。BOM 里多出来的列会出现在「BOM 新增列」（加在表头右侧即可）。</p>
+          <label class="hint">对上的键（客户物料号）
+            <select id="jutongMatchSource"></select>
+          </label>
+          <label class="hint">配件产品对照（同一料号时优先看备注栏是否包含 BOM 产品名称；也可选下方「订单结果映射」里的列）
+            <select id="jutongProductSource"></select>
+          </label>
+          <div class="table-wrap">
+            <table class="map-table" id="jutongColTable">
+              <thead>
+                <tr><th>BOM 列</th><th>表头</th><th>映射识别 / 子件参数</th></tr>
+              </thead>
+              <tbody id="jutongColBody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div>
+          <h3>行映射</h3>
+          <p class="hint">勾选要展开的公式套件与配件行。生成时套件在上、非套件在下。同一客户物料号用备注栏（或订单结果映射里的备注列）是否包含表格产品名称来判定。</p>
+          <div id="jutongRowBody" class="bom-desc-list"></div>
+        </div>
+      </div>
+    </section>
     <section class="panel">
       <div class="panel-head">
         <h2>订单结果映射</h2>
@@ -274,6 +326,7 @@
   <script src="assets/js/display-presets.js"></script>
   <script src="assets/js/map-formula.js"></script>
   <script src="assets/js/export-map.js"></script>
+  <script src="assets/js/bom-order-fill.js"></script>
   <script src="assets/js/app.js"></script>
 </body>
 </html>
