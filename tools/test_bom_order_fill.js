@@ -330,4 +330,31 @@ assert.ok(String(bothKits.aoa[1][19]).charAt(0) === "=", "qty stays a formula");
 assert.strictEqual(bothKits.aoa[20][8], 1400, "car-top kit maps car depth");
 assert.strictEqual(bothKits.aoa[20][19], "=1");
 
+const totalDoc = {
+  file: "PO.pdf",
+  header: { poNumber: "4802187449", date: "08.12.2026", companyZh: "巨人通力电梯有限公司", totalAmount: "502.28" },
+  sumAmount: 502.28,
+};
+function totalGetValue(row, src) {
+  if (src === "p:totalAmount") return row.doc.header.totalAmount;
+  if (src === "p:amount") return row.item.amount;
+  if (src === "p:price") return row.item.price;
+  return "";
+}
+const accTotal = F.fillOrder(tpl, [{ doc: totalDoc, item: switchItem }], {
+  mapping: { columns: { X: "p:totalAmount" } },
+  getValue: totalGetValue,
+});
+assert.strictEqual(accTotal.aoa[1][23], 502.28, "mapped 识别金额 uses 合计价格");
+assert.strictEqual(accTotal.aoa[1][22], 54.91);
+assert.notStrictEqual(String(accTotal.aoa[1][23]), String(switchItem.amount));
+
+const kitTotal = F.fillOrder(tpl, [{ doc: totalDoc, item: shaftItem }], {
+  mapping: { columns: { X: "p:totalAmount" } },
+  getValue: totalGetValue,
+});
+assert.strictEqual(kitTotal.aoa[1][23], 502.28, "kit 识别金额 keeps 合计价格");
+assert.strictEqual(kitTotal.aoa[2][23], 502.28, "kit child rows keep mapped 合计价格");
+assert.strictEqual(kitTotal.aoa[1][22], 264.36);
+
 console.log("test_bom_order_fill.js ok");

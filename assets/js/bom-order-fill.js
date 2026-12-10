@@ -515,6 +515,26 @@
     return asNumber ? firstNumber(v) : v;
   }
 
+  function isDefaultRecognizedSource(letter, src) {
+    if (letter === "W") return !src || src === "p:price";
+    if (letter === "X") return !src || src === "p:amount";
+    return false;
+  }
+
+  function writeRecognizedWX(cells, opts) {
+    var mapping = opts.mapping;
+    var material = opts.material || "";
+    var idx = opts.idx || 0;
+    var wSrc = sourceForLetter(mapping, "W", material);
+    var xSrc = sourceForLetter(mapping, "X", material);
+    if (isDefaultRecognizedSource("W", wSrc)) {
+      cells[COL.W] = idx === 0 ? opts.price : null;
+    }
+    if (isDefaultRecognizedSource("X", xSrc)) {
+      cells[COL.X] = idx === 0 ? opts.amount : null;
+    }
+  }
+
   function overlayHeader(dest, item, doc, specs, opts) {
     var h = (doc && doc.header) || {};
     var mapping = opts.mapping;
@@ -645,8 +665,13 @@
         fillKitSpecs: true,
       });
       while (cells.length < 25) cells.push(null);
-      cells[COL.W] = idx === 0 ? firstPrice.price : null;
-      cells[COL.X] = idx === 0 ? firstPrice.amount : null;
+      writeRecognizedWX(cells, {
+        mapping: options.mapping,
+        material: kit.customerMat,
+        idx: idx,
+        price: firstPrice.price,
+        amount: firstPrice.amount,
+      });
       outRows.push(cells);
     });
   }
@@ -681,9 +706,14 @@
       material: acc.customerMat,
       fillKitSpecs: false,
     });
-    cells[COL.W] = item.price != null ? firstNumber(item.price) : item.price;
-    cells[COL.X] = item.amount != null ? firstNumber(item.amount) : item.amount;
     while (cells.length < 25) cells.push(null);
+    writeRecognizedWX(cells, {
+      mapping: options.mapping,
+      material: acc.customerMat,
+      idx: 0,
+      price: item.price != null ? firstNumber(item.price) : item.price,
+      amount: item.amount != null ? firstNumber(item.amount) : item.amount,
+    });
     outRows.push(cells);
   }
 
