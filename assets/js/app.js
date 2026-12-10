@@ -18,6 +18,7 @@
     { id: "qty", label: "\u6570\u91cf" },
     { id: "price", label: "\u5355\u4ef7" },
     { id: "amount", label: "\u91d1\u989d" },
+    { id: "totalAmount", label: "\u5408\u8ba1\u4ef7\u683c" },
     { id: "salesOrderRef", label: "\u9500\u552e\u8ba2\u5355" },
     { id: "projectRef", label: "\u9879\u76ee\u53f7" },
     { id: "shippingInstruction", label: "\u53d1\u8d27\u8bf4\u660e" },
@@ -49,6 +50,7 @@
     "qty",
     "price",
     "amount",
+    "totalAmount",
     "salesOrderRef",
     "projectRef",
     "shippingInstruction",
@@ -360,6 +362,8 @@
         return item.price || "";
       case "amount":
         return item.amount || "";
+      case "totalAmount":
+        return h.totalAmount || (doc.sumAmount != null && doc.sumAmount !== "" ? String(doc.sumAmount) : "");
       case "salesOrderRef":
         return item.salesOrderRef || "";
       case "projectRef":

@@ -836,6 +836,7 @@
     matchOrderLine,
     extractOrderIds,
     extractHeaderMarks,
+    extractTotalAmount,
     normalizeDocs,
     normalizeBom,
   };

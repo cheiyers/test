@@ -38,4 +38,13 @@ assert.strictEqual(rush.brand, "GiantKONE");
 assert.strictEqual(rush.poRevision, "2");
 assert.strictEqual(parser.extractHeaderMarks("Purchase order\nNo. 4801006558").rushFlag, "");
 
+assert.strictEqual(
+  parser.extractTotalAmount([{ text: "货币 总金额" }, { text: "RMB 502.28" }]),
+  "502.28"
+);
+assert.strictEqual(
+  parser.extractTotalAmount([{ text: "TOTAL AMOUNT" }, { text: "401.08" }]),
+  "401.08"
+);
+
 console.log("ok order line and PO ids");
